@@ -5,7 +5,7 @@ const CATS=['SAT','School','Exams','Chemistry','Mathematics','English R&W','Arab
 const STATUS=['Not Started','In Progress','Completed'];
 // field: [key, label, type or options]
 const SCHEMA={
- tasks:[['title','Task'],['category','Category',CATS],['priority','Priority',['High','Medium','Low']],['status','Status',STATUS],['due','Day','date'],['repeat','Repeat',['None','Daily','Weekly']],['goal','Goal','goal'],['notes','Notes','area']],
+ tasks:[['title','Task'],['category','Category',CATS],['priority','Priority',['High','Medium','Low']],['status','Status',STATUS],['due','Day','date'],['time','Reminder time','time'],['repeat','Repeat',['None','Daily','Weekdays','Weekly','Monthly']],['subs','Subtasks, one per line','area'],['goal','Goal','goal'],['notes','Notes','area']],
  goals:[['title','Title'],['description','Description','area'],['category','Category',CATS],['term','Term',['Short-term','Long-term','This week']],['due','Target date','date'],['progress','Progress % (used without milestones)','number'],['milestones','Milestones, one per line (start with x when done)','area']],
  projects:[['title','Project name'],['description','Description','area'],['stack','Technology stack'],['status','Status',['Idea','Building','Paused','Shipped']],['progress','Progress %','number'],['due','Deadline','date'],['notes','Notes','area']],
  scores:[['due','Test date','date'],['english','English (200–800)','number'],['math','Math (200–800)','number']],
@@ -21,11 +21,14 @@ const goalPct=g=>{const m=(g.milestones||'').split('\n').filter(x=>x.trim());ret
 const bar=v=>`<progress max="100" value="${+v||0}"></progress>`;
 const card=(h,b)=>`<section class="card"><h2>${h}</h2>${b}</section>`;
 const addBtn=(k,l)=>`<button data-new="${k}">${l}</button>`;
-function row(k,x){const t=k=='tasks',d=x.status=='Completed';
+const EMO={SAT:['🎯','#dbe8ff'],School:['🎒','#ffe9d2'],Exams:['📝','#ffdfe3'],Chemistry:['🧪','#dcf5e4'],Mathematics:['📐','#e4e1ff'],'English R&W':['📖','#d9f1f8'],'Arabic & History':['🏛️','#f6ead5'],Coding:['💻','#dbe8ff'],Personal:['🌱','#dcf5e4'],Fitness:['🏋️','#ffdfe3'],Faith:['🙏','#fff0c7']};
+let sel=day();
+function row(k,x){if(k=='tasks'){const d=x.status=='Completed',e=EMO[x.category]||['✨'],late=!d&&x.due&&x.due<day(),subs=(x.subs||'').split('\n').filter(a=>a.trim());
+ return `<div class="task ${d?'done':''} p-${esc(x.priority)}"><button class="check" data-done="${x.id}" aria-label="Toggle complete">${d?'✓':''}</button><button class="body" data-edit="tasks:${x.id}"><b>${esc(x.title)}</b><small>${e[0]} ${esc(x.category)} · <span class="${late?'late':''}">${late?'Overdue ':''}${x.due==day()?'Today':esc(x.due||'No date')}</span>${x.time?' · ⏰ '+esc(x.time):''}${x.repeat&&x.repeat!='None'?' · 🔁':''}</small></button>${d?'':`${x.time&&x.due?`<button class="mini" data-ics="${x.id}" aria-label="Add alarm to phone calendar">📅</button>`:''}<button class="mini" data-move="${x.id}" aria-label="Move to next day">›</button>`}${subs.map((a,i)=>`<button class="sub" data-sub="${x.id}:${i}">${/^x /i.test(a)?'☑ <s>'+esc(a.slice(2))+'</s>':'☐ '+esc(a)}</button>`).join('')}</div>`}
  const name=k=='scores'?`${+x.english+ +x.math} total (English ${esc(x.english)}, Math ${esc(x.math)})`:esc(x.title||x.type);
- const meta=[x.due,x.priority,x.status,x.stack,x.minutes&&x.minutes+' min',x.description,x.notes].filter(Boolean).map(esc).join(', ');
- const extra=k=='goals'?bar(goalPct(x))+`<small>${goalPct(x)}%${goalPct(x)==100?' 🏆 Achieved':''}. Tasks: ${S.tasks.filter(a=>a.goal==x.id).map(a=>esc(a.title)).join(', ')||'none'}</small>`:k=='projects'?bar(x.progress):'';
- return `<div class="row ${d?'done':''}">${t?`<button data-done="${x.id}" aria-label="Toggle complete">${d?'✓':'○'}</button>`:''}<div>${d?`<s>${name}</s>`:name}${x.category?` <span class="tag" data-c="${esc(x.category)}">${esc(x.category)}</span>`:''}<br><small>${meta}</small>${extra}</div>${t&&!d?`<button data-move="${x.id}" title="Move to next day">→</button>`:''}<button data-edit="${k}:${x.id}">Edit</button></div>`}
+ const meta=[x.due,x.category,x.status,x.stack,x.minutes&&x.minutes+' min',x.description,x.notes].filter(Boolean).map(esc).join(' · ');
+ const extra=k=='goals'?bar(goalPct(x))+`<small>${goalPct(x)}%${goalPct(x)==100?' 🏆':''} · Tasks: ${S.tasks.filter(a=>a.goal==x.id).map(a=>esc(a.title)).join(', ')||'none'}</small>`:k=='projects'?bar(x.progress):'';
+ return `<div class="task"><button class="body" data-edit="${k}:${x.id}"><b>${name}</b><small>${meta}</small>${extra}</button></div>`}
 const list=(k,a=S[k],empty='Nothing here yet.')=>a.map(x=>row(k,x)).join('')||`<p><small>${empty}</small></p>`;
 const byDue=a=>[...a].sort((x,y)=>(x.due||'9').localeCompare(y.due||'9'));
 function chart(vals,labels){if(!vals.length)return'<small>No data yet.</small>';const max=Math.max(...vals,1),w=300/vals.length;
@@ -34,54 +37,81 @@ const last=n=>[...Array(n)].map((_,i)=>day(i-n+1));
 const doneOn=d=>S.tasks.filter(t=>t.doneAt==d).length;
 const mins=(d,types)=>S.sessions.filter(s=>s.due==d&&types.includes(s.type)).reduce((a,s)=>a+ +s.minutes,0);
 const rate=a=>pct(a.filter(t=>t.status=='Completed').length,a.length);
-const week=()=>{const start=day(-((new Date().getDay()+1)%7));return[...Array(7)].map((_,i)=>day(i,start+'T12:00'))}; // Saturday first
+const week=()=>{const start=day(-new Date().getDay());return[...Array(7)].map((_,i)=>day(i,start+'T12:00'))}; // Saturday first
 function streak(){let n=0,i=doneOn(day())?0:-1;while(doneOn(day(i))){n++;i--}return n}
 const best=()=>Math.max(0,...S.scores.map(s=>+s.english+ +s.math));
 const now=()=>new Date().toTimeString().slice(0,5);
 setInterval(()=>{const t=$('#time');if(t)t.textContent=now()},10000);
 const FACES=[['😄','great','#f48fb1'],['🙂','good','#8fd9b6'],['😐','okay','#ffd66b'],['😔','low','#8ec5f7'],['😤','stressed','#ffab76']];
-const buddy=m=>`<svg class="buddy" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 5 63 30 92 36 73 58 77 91 50 78 23 91 27 58 8 36 37 30Z" fill="${FACES[m]?.[2]||'#ffd66b'}" stroke="#231f20" stroke-width="4" stroke-linejoin="round"/><g fill="#fff" stroke="#231f20" stroke-width="2"><circle cx="40" cy="50" r="10"/><circle cx="62" cy="50" r="10"/></g><circle cx="42" cy="52" r="5"/><circle cx="60" cy="52" r="5"/><path d="M42 66Q51 ${m>2?60:74} 60 66" fill="none" stroke="#231f20" stroke-width="3"/></svg>`;
+let tab='Today',undo;
+const tg=()=>({coding:60,gym:3,...S.targets});
+function habits(){const c=mins(day(),['Coding']),w=week(),g=S.sessions.filter(x=>w.includes(x.due)&&['Push','Pull','Legs'].includes(x.type)).length,T=tg();
+ return `<section class="card"><h2>Habits</h2><small>💻 Coding today: ${c} of ${T.coding} min</small>${bar(pct(c,T.coding))}<div class="chips">${[15,30,60].map(n=>`<button data-log="Coding:${n}">+${n} min</button>`).join('')}</div><small>🏋️ Gym this week: ${g} of ${T.gym}</small>${bar(pct(g,T.gym))}<div class="chips">${['Push','Pull','Legs'].map(n=>`<button data-log="${n}:60">${n} ✓</button>`).join('')}</div></section>`}
+async function offerUndo(msg,fn){undo=fn;await save();$('#toast').innerHTML=`${msg} <button id="undo">Undo</button>`;clearTimeout(offerUndo.t);offerUndo.t=setTimeout(()=>toast(''),6000)}
+function ics(t){const d=(t.due+'T'+t.time).replace(/[-:]/g,'')+'00',txt=`BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//KIRO OS//EN\r\nBEGIN:VEVENT\r\nUID:${t.id}@kiro\r\nDTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d+/g,'')}\r\nDTSTART:${d}\r\nDURATION:PT30M\r\nSUMMARY:${t.title.replace(/[\\;,]/g,'\\$&')}\r\nBEGIN:VALARM\r\nTRIGGER:PT0M\r\nACTION:DISPLAY\r\nDESCRIPTION:Reminder\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR`;
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/calendar'}));a.download='reminder.ics';a.click()}
+async function notify(title){try{if(Notification.permission!='granted')return;const r=await navigator.serviceWorker?.getRegistration();r?r.showNotification('KIRO OS',{body:title,icon:'icon-192.png'}):new Notification('KIRO OS',{body:title})}catch(e){}}
+setInterval(()=>{if(!S)return;const now=Date.now();for(const t of S.tasks){const k=t.due+'T'+t.time,at=+new Date(k);if(t.time&&t.status!='Completed'&&t.told!=k&&at<=now&&now-at<432e5){t.told=k;sound('done');notify(t.title);save().then(()=>toast('⏰ '+t.title))}}},15000);
 const PAGES={
- Home(){const today=S.tasks.filter(t=>t.due==day()),wk=week(),show=k=>!S.hide.includes(k),st=streak(),mood=S.moods?.[day()],goal=[7,14,30,100].find(n=>n>st)||365;
-  const head=(t,h,l)=>`<h2>${t}<a href="#${h}">${l}</a></h2>`,m=day().slice(0,7),len=new Date(+m.slice(0,4),+m.slice(5),0).getDate();
-  return `<header class="hero card">${buddy(mood)}<div><span class="stamp">${new Date().toDateString().slice(0,10)}</span><h1>Hi Kiro!</h1><p class="hand">${today.length?`${today.filter(t=>t.status=='Completed').length} of ${today.length} done today`:'a fresh page. add one tiny task'}</p></div></header>
-  ${show('stats')?`<section class="card streak"><div class="flame">🔥<b>${st}</b><small>day streak</small></div><div class="week">${wk.map(d=>`<span class="${doneOn(d)?'lit':''} ${d==day()?'on':''}">${new Date(d+'T12:00').toLocaleDateString('en',{weekday:'narrow'})}<b>${doneOn(d)?'🔥':+d.slice(8)}</b></span>`).join('')}</div>${bar(pct(st,goal))}<small>${goal}-day challenge</small></section>
-  <div class="tiles">${[['SAT best',best()||'–','of 1400+','Study','#4d9bea'],['Coding',+(mins(day(),['Coding'])/60).toFixed(1)+'h','today','Study','#5fcfa6'],['Gym',S.sessions.filter(x=>wk.includes(x.due)&&['Push','Pull','Legs'].includes(x.type)).length,'this week','Study','#f4705c'],['Today',rate(today)+'%','complete','Stats','#f7c344']].map(t=>`<a href="#${t[3]}" style="background:${t[4]}">${t[0]}<b>${t[1]}</b><small>${t[2]}</small></a>`).join('')}</div>`:''}
-  ${show('today')?`<section class="card">${head('Today’s plan','Tasks','all')}${list('tasks',today,'Nothing yet. Tap + to add one.')}</section>`:''}
-  <section class="card">${head('How do you feel?','Journal','journal')}<div class="moods">${FACES.map((f,i)=>`<button data-mood="${i}" aria-label="${f[1]}" class="${mood===i?'on':''}">${f[0]}<small>${f[1]}</small></button>`).join('')}</div><div class="month">${[...Array(len)].map((_,i)=>{const f=FACES[S.moods?.[m+'-'+String(i+1).padStart(2,'0')]];return `<span style="background:${f?f[2]:'#fff'}">${f?f[0]:i+1}</span>`}).join('')}</div></section>
-  ${show('upcoming')?`<section class="card">${head('Coming up','Tasks','all')}${list('tasks',byDue(S.tasks.filter(t=>t.status!='Completed'&&t.due!=day())).slice(0,4))}</section>`:''}
-  ${show('goals')?`<section class="card">${head('Goals','Goals','all')}${S.goals.slice(0,4).map(g=>`<div><small>${esc(g.title)} (${goalPct(g)}%)</small>${bar(goalPct(g))}</div>`).join('')||'<small>Add your first goal.</small>'}</section>`:''}
-  ${show('quote')?`<p class="card note hand">You don’t have to be perfect, just consistent.</p>`:''}
-  ${show('links')?`<div class="links">${[['VS Code','https://vscode.dev'],['YouTube','https://youtube.com'],['Notion','https://notion.so'],['Drive','https://drive.google.com']].map(l=>`<a href="${l[1]}" target="_blank" rel="noopener">${l[0]}</a>`).join('')}</div>`:''}`},
- Tasks(){const a=byDue(S.tasks).filter(t=>(!filter.cat||t.category==filter.cat||t.status==filter.cat||t.priority==filter.cat)&&(t.title+t.notes).toLowerCase().includes(filter.q.toLowerCase()));
-  return `<h1>Tasks</h1><input id="q" placeholder="Search" value="${esc(filter.q)}"> <select id="cat"><option value="">All</option>${[...CATS,...STATUS,'High','Medium','Low'].map(c=>`<option ${c==filter.cat?'selected':''}>${c}</option>`).join('')}</select>${card('',list('tasks',a,'No matching tasks.'))}`},
+ Home(){const wk=week(),show=k=>!S.hide.includes(k),a=S.tasks.filter(t=>t.due==sel),dn=a.filter(t=>t.status=='Completed').length,h=new Date().getHours();
+  const sec=(t,b)=>`<section class="card"><h2>${t}</h2>${b}</section>`;
+  return `<h1>Good ${h<12?'morning ☀️':h<18?'afternoon 🌤️':'evening 🌙'}</h1>
+  ${show('week')?`<p class="sub">Week of ${new Date(wk[0]+'T12:00').toLocaleDateString('en',{month:'long',day:'numeric'})}</p><div class="week">${wk.map(d=>{const n=new Date(d+'T12:00');return `<button data-day="${d}" class="${d==sel?'on':''} ${n.getDay()>4?'end':''}"><small>${n.toLocaleDateString('en',{weekday:'short'})}</small><b>${+d.slice(8)}</b></button>`}).join('')}</div>`:''}
+  ${show('today')?sec(sel==day()?'Today':new Date(sel+'T12:00').toDateString().slice(0,10),`<p class="sub">You completed <em>${dn}</em>/${a.length} tasks</p>${list('tasks',a,'Nothing planned. Tap + to add a to-do.')}`):''}
+  ${habits()}
+  ${show('stats')?`<div class="tiles">${[['🔥',streak(),'day streak','#ffe9d2'],['🎯',best()||'–','SAT best','#dbe8ff'],['💻',+(mins(day(),['Coding'])/60).toFixed(1)+'h','coded today','#e4e1ff'],['🏋️',S.sessions.filter(x=>wk.includes(x.due)&&['Push','Pull','Legs'].includes(x.type)).length,'gym this week','#ffdfe3']].map(t=>`<a href="#Stats" style="--t:${t[3]}">${t[0]}<b>${t[1]}</b><small>${t[2]}</small></a>`).join('')}</div>`:''}
+  ${sec('How do you feel?',`<div class="moods">${FACES.map((f,i)=>`<button data-mood="${i}" class="${S.moods?.[day()]===i?'on':''}">${f[0]}<small>${f[1]}</small></button>`).join('')}</div>`)}
+  ${show('upcoming')?sec('Coming up',list('tasks',byDue(S.tasks.filter(t=>t.status!='Completed'&&t.due>day())).slice(0,4))):''}
+  ${show('goals')?sec('Goals',S.goals.slice(0,4).map(g=>`<div><small>${esc(g.title)} · ${goalPct(g)}%</small>${bar(goalPct(g))}</div>`).join('')||'<p class="sub">Add your first goal.</p>'):''}
+  ${show('quote')?sec('✨','You don’t have to be perfect, just consistent.'):''}
+  ${show('links')?sec('Quick links',[['VS Code','https://vscode.dev'],['YouTube','https://youtube.com'],['Notion','https://notion.so'],['Drive','https://drive.google.com']].map(l=>`<a class="pill" href="${l[1]}" target="_blank" rel="noopener">${l[0]}</a>`).join('')):''}`},
+ Tasks(){const open=t=>t.status!='Completed',T={Today:t=>open(t)&&(!t.due||t.due<=day()),Upcoming:t=>open(t)&&t.due>day(),All:open,Done:t=>!open(t)},rank={High:0,Medium:1,Low:2};
+  const a=S.tasks.filter(t=>T[tab](t)&&(!filter.cat||t.category==filter.cat)&&(t.title+(t.notes||'')).toLowerCase().includes(filter.q.toLowerCase())).sort((x,y)=>(x.due||'9').localeCompare(y.due||'9')||rank[x.priority]-rank[y.priority]||(x.time||'99').localeCompare(y.time||'99'));
+  return `<h1>Tasks</h1><input id="quick" placeholder="+ Type a to-do, press Enter" enterkeyhint="done"><div class="tabs">${Object.keys(T).map(k=>`<button data-tab="${k}" class="${k==tab?'on':''}">${k}<small>${S.tasks.filter(T[k]).length}</small></button>`).join('')}</div><div class="two"><input id="q" placeholder="Search" value="${esc(filter.q)}"><select id="cat"><option value="">All categories</option>${CATS.map(c=>`<option ${c==filter.cat?'selected':''}>${c}</option>`).join('')}</select></div>${list('tasks',a,'All clear 🎉')}`},
  Study(){return `<h1>Study planner</h1>${addBtn('goals','Add weekly goal')} ${addBtn('scores','Record SAT score')} ${addBtn('sessions','Log session')}<div class="grid">${week().map(d=>card(new Date(d+'T12:00').toDateString().slice(0,10),list('tasks',S.tasks.filter(t=>t.due==d),'Free'))).join('')}</div>${card('Weekly goals',list('goals',S.goals.filter(g=>g.term=='This week')))}${card('SAT scores',list('scores',byDue(S.scores)))}${card('Sessions and workouts',list('sessions',byDue(S.sessions).reverse()))}`},
  Projects(){return `<h1>Projects</h1>${addBtn('projects','Add project')}${card('',list('projects'))}`},
  Goals(){return `<h1>Goals</h1>${addBtn('goals','Add goal')}${card('',list('goals'))}`},
  Stats(){const d=last(7),l=d.map(x=>x.slice(8)),sc=byDue(S.scores).slice(-8),m=day().slice(0,7),mt=S.tasks.filter(t=>t.due?.startsWith(m));
   return `<h1>Statistics</h1><div class="grid">${card('Tasks completed per day',chart(d.map(doneOn),l))}${card('Coding hours',chart(d.map(x=>+(mins(x,['Coding'])/60).toFixed(1)),l))}${card('Study minutes',chart(d.map(x=>mins(x,['Study','Reading'])),l))}${card('Gym sessions',chart(['Push','Pull','Legs'].map(t=>S.sessions.filter(s=>s.type==t&&s.due?.startsWith(m)).length),['Push','Pull','Legs']))}${card('SAT progression',chart(sc.map(s=>+s.english+ +s.math),sc.map(s=>s.due.slice(5))))}${card('Completion',`Week ${rate(S.tasks.filter(t=>week().includes(t.due)))}%${bar(rate(S.tasks.filter(t=>week().includes(t.due))))}Month ${rate(mt)}%${bar(rate(mt))}Goals achieved: ${S.goals.filter(g=>goalPct(g)==100).length} of ${S.goals.length}`)}</div>`},
  Journal(){return `<h1>Journal</h1>${addBtn('journal','New entry')}${card('',list('journal',byDue(S.journal).reverse()))}`},
- Settings(){return `<h1>Settings</h1>${card('Home widgets',['stats','today','upcoming','goals','week','links','quote'].map(k=>`<label><input type="checkbox" data-w="${k}" ${S.hide.includes(k)?'':'checked'}> ${k}</label><br>`).join(''))}${card('Backup','<button id="exp">Export JSON</button> <p>Import a backup: <input type="file" id="imp" accept=".json"></p>')}${card('Danger zone','<button id="wipe">Clear all data</button>')}`}};
+ Settings(){return `<h1>Settings</h1>${card('Daily targets',`<label>Coding minutes per day <input type="number" min="1" data-tg="coding" value="${+tg().coding}"></label><label>Gym sessions per week <input type="number" min="1" data-tg="gym" value="${+tg().gym}"></label>`)}${card('Reminders',`<button id="notif">Turn on notifications</button><p class="sub">Reminders ring while KIRO OS is open. For an alarm when it is closed, tap 📅 on a timed task.</p>`)}${card('Sound',`<label><input type="checkbox" id="snd" ${S.mute?'':'checked'}> Sound effects</label>`)}${card('Home widgets',['stats','today','upcoming','goals','week','links','quote'].map(k=>`<label><input type="checkbox" data-w="${k}" ${S.hide.includes(k)?'':'checked'}> ${k}</label><br>`).join(''))}${card('Backup','<button id="exp">Export JSON</button> <p>Import a backup: <input type="file" id="imp" accept=".json"></p>')}${card('Danger zone','<button id="wipe">Clear all data</button>')}`}};
 const page=()=>PAGES[location.hash.slice(1)]?location.hash.slice(1):'Home';
-const ICONS={Home:'⌂',Tasks:'☑',Study:'▤',Projects:'⌘',Goals:'◎',Journal:'✎',Stats:'▥',Settings:'⚙'};
-function render(){$('#nav').classList.remove('open');document.body.dataset.page=page();const p=page();$('#nav').innerHTML='<b>KIRO OS</b>'+Object.keys(PAGES).map(n=>`<a href="#${n}" class="${n==p?'on':''}">${ICONS[n]} ${n}</a>`).join('')+'<button id="more">⋯ More</button>';$('#main').innerHTML=PAGES[p]()}
-function form(k,id){const x=S[k].find(a=>a.id==id)||{due:day(),priority:'Medium',category:'School'},d=$('#dlg');
+const ico=d=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const NAV={Home:ico('<path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/>'),Tasks:ico('<path d="m3 7 2 2 3-4M3 17l2 2 3-4M12 7h9M12 17h9"/>'),Settings:ico('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>')};
+const MORE={Study:'📚',Projects:'🧩',Goals:'🎯',Stats:'📊',Journal:'📔'};
+function render(){const p=page();$('#nav').classList.remove('open');
+ $('#nav').innerHTML=`<div class="sheet">${Object.keys(MORE).map(n=>`<a href="#${n}">${MORE[n]}<small>${n}</small></a>`).join('')}</div>`+Object.keys(NAV).map(n=>`<a href="#${n}" class="${n==p?'on':''}">${NAV[n]}${n}</a>`).join('')+`<button id="more" class="${MORE[p]?'on':''}">${ico('<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.5"/>')}More</button>`;
+ $('#main').innerHTML=PAGES[p]()}
+let ac;function sound(n){if(S?.mute)return;try{ac=ac||new AudioContext();ac.resume();({tap:[520],done:[660,880,1320],add:[520,780],del:[300,180]})[n].forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+i*.08;o.frequency.value=f;g.gain.setValueAtTime(.12,t);g.gain.exponentialRampToValueAtTime(.001,t+.14);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.15)})}catch(e){}}
+function form(k,id){const x=S[k].find(a=>a.id==id)||{due:location.hash&&location.hash!='#Home'?day():sel,priority:'Medium',category:'School'},d=$('#dlg');
  d.innerHTML=`<form method="dialog">${SCHEMA[k].map(([n,l,t='text'])=>{const v=esc(x[n]);const o=t=='goal'?[['','None'],...S.goals.map(g=>[g.id,g.title])]:Array.isArray(t)&&t.map(a=>[a,a]);
   return `<label>${l}${o?`<select name="${n}">${o.map(([a,b])=>`<option value="${esc(a)}" ${a==x[n]?'selected':''}>${esc(b)}</option>`).join('')}</select>`:t=='area'?`<textarea name="${n}" rows="3">${v}</textarea>`:`<input name="${n}" type="${t}" value="${v}" ${n=='title'||n=='due'&&k!='goals'&&k!='projects'&&k!='tasks'?'required':''} ${n=='english'||n=='math'?'min="200" max="800" required':''} ${n=='progress'?'min="0" max="100"':''}>`}</label>`}).join('')}<button value="ok">Save</button> <button value="no" formnovalidate>Cancel</button> ${id?'<button value="del" formnovalidate>Delete</button>':''}</form>`;
- d.returnValue='';d.onclose=()=>{const r=d.returnValue;if(r=='del'&&confirm('Delete this item?'))S[k]=S[k].filter(a=>a.id!=id);
-  else if(r=='ok'){const n={...x,...Object.fromEntries(new FormData(d.querySelector('form'))),id:id||uid()};if(k=='tasks')stamp(n);const i=S[k].findIndex(a=>a.id==id);i<0?S[k].push(n):S[k][i]=n}else return;save()};d.showModal()}
+ d.returnValue='';d.onclose=()=>{const r=d.returnValue;if(r=='del'&&confirm('Delete this item?')){const old=S[k].find(a=>a.id==id);S[k]=S[k].filter(a=>a.id!=id);sound('del');return offerUndo('Deleted.',()=>S[k].push(old))}
+  else if(r=='ok'){sound('add');const n={...x,...Object.fromEntries(new FormData(d.querySelector('form'))),id:id||uid()};if(k=='tasks')stamp(n);const i=S[k].findIndex(a=>a.id==id);i<0?S[k].push(n):S[k][i]=n}else return;save()};d.showModal()}
+function nextDay(t){let d=new Date((t.due||day())+'T12:00');if(t.repeat=='Monthly')d.setMonth(d.getMonth()+1);else d.setDate(d.getDate()+(t.repeat=='Weekly'?7:1));while(t.repeat=='Weekdays'&&d.getDay()>4)d.setDate(d.getDate()+1);return day(0,d)}
 function stamp(t){if(t.status!='Completed'){delete t.doneAt;return}if(t.doneAt)return;t.doneAt=day();
- if(t.repeat&&t.repeat!='None'&&!t.spawned){t.spawned=true;S.tasks.push({...t,id:uid(),status:'Not Started',spawned:false,doneAt:undefined,due:day(t.repeat=='Daily'?1:7,(t.due||day())+'T12:00')})}}
-document.onclick=e=>{const b=e.target.closest('button');if(!b||!S)return;const d=b.dataset;
+ if(t.repeat&&t.repeat!='None'&&!t.spawned){t.spawned=true;S.tasks.push({...t,id:uid(),status:'Not Started',spawned:false,doneAt:undefined,told:undefined,subs:(t.subs||'').replace(/^x /gim,''),due:nextDay(t)})}}
+document.onkeydown=e=>{if(e.key=='Enter'&&e.target.id=='quick'&&e.target.value.trim()){S.tasks.push({id:uid(),title:e.target.value.trim(),category:filter.cat||'Personal',priority:'Medium',status:'Not Started',due:day(tab=='Upcoming'?1:0),repeat:'None'});if(tab=='Done')tab='Today';sound('add');save().then(()=>$('#quick')?.focus())}};
+document.onclick=e=>{const b=e.target.closest('button,#nav a');if(!b||!S)return;const d=b.dataset;
+ if(!d.done)sound('tap');
+ if(d.day){sel=d.day;render()}
+ if(d.tab){tab=d.tab;render()}
+ if(d.log){const[type,m]=d.log.split(':'),n={id:uid(),due:day(),type,minutes:+m};S.sessions.push(n);sound('done');offerUndo(`Logged ${type}.`,()=>S.sessions=S.sessions.filter(x=>x!=n))}
+ if(d.sub){const[id,i]=d.sub.split(':'),t=S.tasks.find(a=>a.id==id),l=t.subs.split('\n').filter(a=>a.trim());l[i]=/^x /i.test(l[i])?l[i].slice(2):'x '+l[i];t.subs=l.join('\n');save()}
+ if(d.ics)ics(S.tasks.find(a=>a.id==d.ics));
+ if(b.id=='undo'&&undo){undo();undo=null;save()}
+ if(b.id=='notif'){if(!window.Notification)toast('This browser has no notifications.');else Notification.requestPermission().then(p=>{toast(p=='granted'?'Notifications on':'Notifications are blocked in browser settings');notify('Reminders are on')})}
  if(b.id=='more'){$('#nav').classList.toggle('open');return}
  if(d.mood){S.moods={...S.moods,[day()]:+d.mood};save()}
  if(b.id=='add')form('tasks');if(d.new)form(d.new);if(d.edit)form(...d.edit.split(':'));
- if(d.done){const t=S.tasks.find(a=>a.id==d.done);t.status=t.status=='Completed'?'Not Started':'Completed';stamp(t);save()}
+ if(d.done){const t=S.tasks.find(a=>a.id==d.done);t.status=t.status=='Completed'?'Not Started':'Completed';sound(t.status=='Completed'?'done':'tap');stamp(t);save()}
  if(d.move){const t=S.tasks.find(a=>a.id==d.move);t.due=day(1,(t.due||day())+'T12:00');save()}
  if(b.id=='exp'){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));a.download=`kiro-backup-${day()}.json`;a.click()}
  if(b.id=='wipe'&&confirm('Erase ALL data? Export a backup first. This cannot be undone.')){S=fresh();S.scores=[];save()}};
 document.onchange=async e=>{const t=e.target;
  if(t.id=='q'||t.id=='cat'){filter[t.id]=t.value;render()}
+ if(t.dataset.tg){S.targets={...tg(),[t.dataset.tg]:Math.max(1,+t.value||1)};save()}
+ if(t.id=='snd'){S.mute=!t.checked;save()}
  if(t.dataset.w){S.hide=t.checked?S.hide.filter(k=>k!=t.dataset.w):[...S.hide,t.dataset.w];save()}
  if(t.id=='imp'&&t.files[0])try{const n=JSON.parse(await t.files[0].text());if(!Object.keys(SCHEMA).every(k=>Array.isArray(n[k])&&n[k].every(x=>x&&/^[a-z0-9]+$/.test(x.id))))throw Error('not a KIRO OS backup');if(confirm('Replace current data with this backup?')){S={...fresh(),...n};save()}}catch(x){toast('Import failed: '+x.message)}};
 onhashchange=()=>S&&render();
