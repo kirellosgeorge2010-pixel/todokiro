@@ -24,7 +24,7 @@ const addBtn=(k,l)=>`<button data-new="${k}">${l}</button>`;
 const EMO={SAT:['🎯','#dbe8ff'],School:['🎒','#ffe9d2'],Exams:['📝','#ffdfe3'],Chemistry:['🧪','#dcf5e4'],Mathematics:['📐','#e4e1ff'],'English R&W':['📖','#d9f1f8'],'Arabic & History':['🏛️','#f6ead5'],Coding:['💻','#dbe8ff'],Personal:['🌱','#dcf5e4'],Fitness:['🏋️','#ffdfe3'],Faith:['🙏','#fff0c7']};
 let sel=day();
 function row(k,x){if(k=='tasks'){const d=x.status=='Completed',e=EMO[x.category]||['✨'],late=!d&&x.due&&x.due<day(),subs=(x.subs||'').split('\n').filter(a=>a.trim());
- return `<div class="task ${d?'done':''} p-${esc(x.priority)}"><button class="check" data-done="${x.id}" aria-label="Toggle complete">${d?'✓':''}</button><button class="body" data-edit="tasks:${x.id}"><b>${esc(x.title)}</b><small>${e[0]} ${esc(x.category)} · <span class="${late?'late':''}">${late?'Overdue ':''}${x.due==day()?'Today':esc(x.due||'No date')}</span>${x.time?' · ⏰ '+esc(x.time):''}${x.repeat&&x.repeat!='None'?' · 🔁':''}</small></button>${d?'':`${x.time&&x.due?`<button class="mini" data-ics="${x.id}" aria-label="Add alarm to phone calendar">📅</button>`:''}<button class="mini" data-move="${x.id}" aria-label="Move to next day">›</button>`}${subs.map((a,i)=>`<button class="sub" data-sub="${x.id}:${i}">${/^x /i.test(a)?'☑ <s>'+esc(a.slice(2))+'</s>':'☐ '+esc(a)}</button>`).join('')}</div>`}
+ return `<div class="task ${d?'done':''}" style="--t:${e[1]}"><button class="check" data-done="${x.id}" aria-label="Toggle complete">${d?'✓':''}</button>${cat(e[1],e[0])}<button class="body" data-edit="tasks:${x.id}"><b>${esc(x.title)}</b><small><span class="chip">${esc(x.category)}</span><span class="chip ${late?'late':''}">${x.due==day()?'Today':esc(x.due||'No date')} ${esc(x.time||'')}</span>${x.priority=='High'?'<span class="chip late">︽ High</span>':''}${x.repeat&&x.repeat!='None'?'🔁':''}</small></button>${d?'':`${x.time&&x.due?`<button class="mini" data-ics="${x.id}" aria-label="Add alarm to phone calendar">📅</button>`:''}<button class="mini" data-move="${x.id}" aria-label="Move to next day">›</button>`}${subs.map((a,i)=>`<button class="sub" data-sub="${x.id}:${i}">${/^x /i.test(a)?'● <s>'+esc(a.slice(2))+'</s>':'○ '+esc(a)}</button>`).join('')}</div>`}
  const name=k=='scores'?`${+x.english+ +x.math} total (English ${esc(x.english)}, Math ${esc(x.math)})`:esc(x.title||x.type);
  const meta=[x.due,x.category,x.status,x.stack,x.minutes&&x.minutes+' min',x.description,x.notes].filter(Boolean).map(esc).join(' · ');
  const extra=k=='goals'?bar(goalPct(x))+`<small>${goalPct(x)}%${goalPct(x)==100?' 🏆':''} · Tasks: ${S.tasks.filter(a=>a.goal==x.id).map(a=>esc(a.title)).join(', ')||'none'}</small>`:k=='projects'?bar(x.progress):'';
@@ -32,7 +32,7 @@ function row(k,x){if(k=='tasks'){const d=x.status=='Completed',e=EMO[x.category]
 const list=(k,a=S[k],empty='Nothing here yet.')=>a.map(x=>row(k,x)).join('')||`<p><small>${empty}</small></p>`;
 const byDue=a=>[...a].sort((x,y)=>(x.due||'9').localeCompare(y.due||'9'));
 function chart(vals,labels){if(!vals.length)return'<small>No data yet.</small>';const max=Math.max(...vals,1),w=300/vals.length;
- return `<svg viewBox="0 0 300 130">${vals.map((v,i)=>`<g><title>${esc(labels[i])}: ${v}</title><rect x="${i*w+w*.15}" y="${110-v/max*95}" width="${w*.7}" height="${v/max*95}" rx="3" fill="#f4705c" stroke="#231f20"/><text x="${i*w+w/2}" y="${104-v/max*95}" fill="#231f20" font-size="9" text-anchor="middle">${v}</text><text x="${i*w+w/2}" y="124" fill="#6d675f" font-size="8" text-anchor="middle">${esc(labels[i])}</text></g>`).join('')}</svg>`}
+ return `<svg class="chart" viewBox="0 0 300 130">${vals.map((v,i)=>`<g><title>${esc(labels[i])}: ${v}</title><rect x="${i*w+w*.15}" y="${110-v/max*95}" width="${w*.7}" height="${v/max*95}" rx="3" fill="#f4705c" stroke="#231f20"/><text x="${i*w+w/2}" y="${104-v/max*95}" fill="#231f20" font-size="9" text-anchor="middle">${v}</text><text x="${i*w+w/2}" y="124" fill="#6d675f" font-size="8" text-anchor="middle">${esc(labels[i])}</text></g>`).join('')}</svg>`}
 const last=n=>[...Array(n)].map((_,i)=>day(i-n+1));
 const doneOn=d=>S.tasks.filter(t=>t.doneAt==d).length;
 const mins=(d,types)=>S.sessions.filter(s=>s.due==d&&types.includes(s.type)).reduce((a,s)=>a+ +s.minutes,0);
@@ -65,9 +65,15 @@ const PAGES={
   ${show('goals')?sec('Goals',S.goals.slice(0,4).map(g=>`<div><small>${esc(g.title)} · ${goalPct(g)}%</small>${bar(goalPct(g))}</div>`).join('')||'<p class="sub">Add your first goal.</p>'):''}
   ${show('quote')?sec('✨','You don’t have to be perfect, just consistent.'):''}
   ${show('links')?sec('Quick links',[['VS Code','https://vscode.dev'],['YouTube','https://youtube.com'],['Notion','https://notion.so'],['Drive','https://drive.google.com']].map(l=>`<a class="pill" href="${l[1]}" target="_blank" rel="noopener">${l[0]}</a>`).join('')):''}`},
- Tasks(){const open=t=>t.status!='Completed',T={Today:t=>open(t)&&(!t.due||t.due<=day()),Upcoming:t=>open(t)&&t.due>day(),All:open,Done:t=>!open(t)},rank={High:0,Medium:1,Low:2};
-  const a=S.tasks.filter(t=>T[tab](t)&&(!filter.cat||t.category==filter.cat)&&(t.title+(t.notes||'')).toLowerCase().includes(filter.q.toLowerCase())).sort((x,y)=>(x.due||'9').localeCompare(y.due||'9')||rank[x.priority]-rank[y.priority]||(x.time||'99').localeCompare(y.time||'99'));
-  return `<h1>Tasks</h1><input id="quick" placeholder="+ Type a to-do, press Enter" enterkeyhint="done"><div class="tabs">${Object.keys(T).map(k=>`<button data-tab="${k}" class="${k==tab?'on':''}">${k}<small>${S.tasks.filter(T[k]).length}</small></button>`).join('')}</div><div class="two"><input id="q" placeholder="Search" value="${esc(filter.q)}"><select id="cat"><option value="">All categories</option>${CATS.map(c=>`<option ${c==filter.cat?'selected':''}>${c}</option>`).join('')}</select></div>${list('tasks',a,'All clear 🎉')}`},
+ Tasks(){const q=filter.q.toLowerCase(),all=S.tasks.filter(t=>(!filter.cat||t.category==filter.cat)&&(t.title+(t.notes||'')).toLowerCase().includes(q)),rank={High:0,Medium:1,Low:2};
+  const open=all.filter(t=>t.status!='Completed').sort((a,b)=>(a.due||'9').localeCompare(b.due||'9')||rank[a.priority]-rank[b.priority]);
+  const sec=(n,a)=>a.length?`<h3>${n}<span>${a.length}</span></h3>${list('tasks',a)}`:'';
+  return `<header class="bar"><button data-cat="" aria-label="All categories">▦</button><b>${esc(filter.cat||'All Tasks')}</b><button id="find" aria-label="Search">☰</button></header>
+  <input id="q" placeholder="Search tasks" value="${esc(filter.q)}" class="${finding||filter.q?'':'hide'}">
+  <div class="cats">${CATS.map(c=>`<button data-cat="${c}" class="${filter.cat==c?'on':''}" aria-label="${c}">${cat(EMO[c][1],EMO[c][0])}<small>${S.tasks.filter(t=>t.category==c&&t.status!='Completed').length}</small></button>`).join('')}</div>
+  <input id="quick" placeholder="🐾 New task, then press Enter" enterkeyhint="done">
+  ${sec('Overdue',open.filter(t=>t.due&&t.due<day()))}${sec('Today',open.filter(t=>!t.due||t.due==day()))}${sec('Next 7 days',open.filter(t=>t.due>day()&&t.due<=day(7)))}${sec('Later',open.filter(t=>t.due>day(7)))}${sec('Completed',all.filter(t=>t.status=='Completed'))}
+  ${all.length?'':`<div class="empty">${cat('#ffd9a0','💤')}<p>No tasks yet. Add your first one.</p></div>`}`},
  Study(){return `<h1>Study planner</h1>${addBtn('goals','Add weekly goal')} ${addBtn('scores','Record SAT score')} ${addBtn('sessions','Log session')}<div class="grid">${week().map(d=>card(new Date(d+'T12:00').toDateString().slice(0,10),list('tasks',S.tasks.filter(t=>t.due==d),'Free'))).join('')}</div>${card('Weekly goals',list('goals',S.goals.filter(g=>g.term=='This week')))}${card('SAT scores',list('scores',byDue(S.scores)))}${card('Sessions and workouts',list('sessions',byDue(S.sessions).reverse()))}`},
  Projects(){return `<h1>Projects</h1>${addBtn('projects','Add project')}${card('',list('projects'))}`},
  Goals(){return `<h1>Goals</h1>${addBtn('goals','Add goal')}${card('',list('goals'))}`},
@@ -75,13 +81,18 @@ const PAGES={
   return `<h1>Statistics</h1><div class="grid">${card('Tasks completed per day',chart(d.map(doneOn),l))}${card('Coding hours',chart(d.map(x=>+(mins(x,['Coding'])/60).toFixed(1)),l))}${card('Study minutes',chart(d.map(x=>mins(x,['Study','Reading'])),l))}${card('Gym sessions',chart(['Push','Pull','Legs'].map(t=>S.sessions.filter(s=>s.type==t&&s.due?.startsWith(m)).length),['Push','Pull','Legs']))}${card('SAT progression',chart(sc.map(s=>+s.english+ +s.math),sc.map(s=>s.due.slice(5))))}${card('Completion',`Week ${rate(S.tasks.filter(t=>week().includes(t.due)))}%${bar(rate(S.tasks.filter(t=>week().includes(t.due))))}Month ${rate(mt)}%${bar(rate(mt))}Goals achieved: ${S.goals.filter(g=>goalPct(g)==100).length} of ${S.goals.length}`)}</div>`},
  Journal(){return `<h1>Journal</h1>${addBtn('journal','New entry')}${card('',list('journal',byDue(S.journal).reverse()))}`},
  Settings(){return `<h1>Settings</h1>${card('Daily targets',`<label>Coding minutes per day <input type="number" min="1" data-tg="coding" value="${+tg().coding}"></label><label>Gym sessions per week <input type="number" min="1" data-tg="gym" value="${+tg().gym}"></label>`)}${card('Reminders',`<button id="notif">Turn on notifications</button><p class="sub">Reminders ring while KIRO OS is open. For an alarm when it is closed, tap 📅 on a timed task.</p>`)}${card('Sound',`<label><input type="checkbox" id="snd" ${S.mute?'':'checked'}> Sound effects</label>`)}${card('Home widgets',['stats','today','upcoming','goals','week','links','quote'].map(k=>`<label><input type="checkbox" data-w="${k}" ${S.hide.includes(k)?'':'checked'}> ${k}</label><br>`).join(''))}${card('Backup','<button id="exp">Export JSON</button> <p>Import a backup: <input type="file" id="imp" accept=".json"></p>')}${card('Danger zone','<button id="wipe">Clear all data</button>')}`}};
-const page=()=>PAGES[location.hash.slice(1)]?location.hash.slice(1):'Home';
-const ico=d=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-const NAV={Home:ico('<path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/>'),Tasks:ico('<path d="m3 7 2 2 3-4M3 17l2 2 3-4M12 7h9M12 17h9"/>'),Settings:ico('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>')};
+const page=()=>PAGES[location.hash.slice(1)]?location.hash.slice(1):'Tasks';
+const cat=(c,b='')=>`<svg class="cat" viewBox="0 0 48 48" aria-hidden="true"><path d="M8 24 9 7l11 7h8l11-7 1 17c4 24-36 24-32 0Z" fill="${c}" stroke="#4a3528" stroke-width="2.2" stroke-linejoin="round"/><path d="M15 27q3-4 6 0M27 27q3-4 6 0M21 33q1.5 2 3 0q1.5 2 3 0" fill="none" stroke="#4a3528" stroke-width="2" stroke-linecap="round"/><text x="31" y="46" font-size="17">${b}</text></svg>`;
+const NAV={Tasks:['#ffbe55','✅'],Home:['#9ecbff','🏠'],Settings:['#cdbbff','⚙️']};
 const MORE={Study:'📚',Projects:'🧩',Goals:'🎯',Stats:'📊',Journal:'📔'};
 function render(){const p=page();$('#nav').classList.remove('open');
- $('#nav').innerHTML=`<div class="sheet">${Object.keys(MORE).map(n=>`<a href="#${n}">${MORE[n]}<small>${n}</small></a>`).join('')}</div>`+Object.keys(NAV).map(n=>`<a href="#${n}" class="${n==p?'on':''}">${NAV[n]}${n}</a>`).join('')+`<button id="more" class="${MORE[p]?'on':''}">${ico('<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.5"/>')}More</button>`;
- $('#main').innerHTML=PAGES[p]()}
+ $('#nav').innerHTML=`<div class="sheet">${Object.keys(MORE).map(n=>`<a href="#${n}">${cat('#ffe2b0',MORE[n])}<small>${n}</small></a>`).join('')}</div>`+Object.keys(NAV).map(n=>`<a href="#${n}" class="${n==p?'on':''}">${cat(...NAV[n])}<span>${n}</span></a>`).join('')+`<button id="more" class="${MORE[p]?'on':''}">${cat('#a8dcb5','✨')}<span>More</span></button>`;
+ $('#add').innerHTML=cat('#ff9d76','➕');$('#main').innerHTML=PAGES[p]()}
+let finding=false;
+const calm=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
+function fx(x,y,cls,txt='',dx=0,dy=0){if(calm())return;const e=document.createElement('i');e.className=cls;e.textContent=txt;e.style.cssText=`left:${x}px;top:${y}px;--x:${dx}px;--y:${dy}px`;document.body.append(e);setTimeout(()=>e.remove(),800)}
+document.addEventListener('pointerdown',e=>{if(e.target.closest('button,a,input,select')){fx(e.clientX,e.clientY,'ripple');navigator.vibrate?.(8)}});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-done]');if(b&&!b.closest('.done')){const r=b.getBoundingClientRect();['🐾','✨','💛','🐾','⭐','✨','🧡','🐾'].forEach((c,i)=>fx(r.x+15,r.y+15,'pop',c,Math.cos(i*.8)*70,Math.sin(i*.8)*70))}},true);
 let ac;function sound(n){if(S?.mute)return;try{ac=ac||new AudioContext();ac.resume();({tap:[520],done:[660,880,1320],add:[520,780],del:[300,180]})[n].forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+i*.08;o.frequency.value=f;g.gain.setValueAtTime(.12,t);g.gain.exponentialRampToValueAtTime(.001,t+.14);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.15)})}catch(e){}}
 function form(k,id){const x=S[k].find(a=>a.id==id)||{due:location.hash&&location.hash!='#Home'?day():sel,priority:'Medium',category:'School'},d=$('#dlg');
  d.innerHTML=`<form method="dialog">${SCHEMA[k].map(([n,l,t='text'])=>{const v=esc(x[n]);const o=t=='goal'?[['','None'],...S.goals.map(g=>[g.id,g.title])]:Array.isArray(t)&&t.map(a=>[a,a]);
@@ -96,6 +107,8 @@ document.onclick=e=>{const b=e.target.closest('button,#nav a');if(!b||!S)return;
  if(!d.done)sound('tap');
  if(d.day){sel=d.day;render()}
  if(d.tab){tab=d.tab;render()}
+ if(d.cat!==undefined){filter.cat=filter.cat==d.cat?'':d.cat;render()}
+ if(b.id=='find'){finding=!finding;if(!finding)filter.q='';render();$('#q').focus()}
  if(d.log){const[type,m]=d.log.split(':'),n={id:uid(),due:day(),type,minutes:+m};S.sessions.push(n);sound('done');offerUndo(`Logged ${type}.`,()=>S.sessions=S.sessions.filter(x=>x!=n))}
  if(d.sub){const[id,i]=d.sub.split(':'),t=S.tasks.find(a=>a.id==id),l=t.subs.split('\n').filter(a=>a.trim());l[i]=/^x /i.test(l[i])?l[i].slice(2):'x '+l[i];t.subs=l.join('\n');save()}
  if(d.ics)ics(S.tasks.find(a=>a.id==d.ics));
@@ -114,7 +127,7 @@ document.onchange=async e=>{const t=e.target;
  if(t.id=='snd'){S.mute=!t.checked;save()}
  if(t.dataset.w){S.hide=t.checked?S.hide.filter(k=>k!=t.dataset.w):[...S.hide,t.dataset.w];save()}
  if(t.id=='imp'&&t.files[0])try{const n=JSON.parse(await t.files[0].text());if(!Object.keys(SCHEMA).every(k=>Array.isArray(n[k])&&n[k].every(x=>x&&/^[a-z0-9]+$/.test(x.id))))throw Error('not a KIRO OS backup');if(confirm('Replace current data with this backup?')){S={...fresh(),...n};save()}}catch(x){toast('Import failed: '+x.message)}};
-onhashchange=()=>S&&render();
+onhashchange=()=>{if(!S)return;scrollTo(0,0);render();const m=$('#main');m.classList.remove('enter');void m.offsetWidth;m.classList.add('enter')};
 const open=indexedDB.open('kiro-os',1);open.onupgradeneeded=()=>open.result.createObjectStore('kv');
 open.onerror=()=>$('#main').textContent='Storage could not open. Nothing was changed. Try outside private mode.';
 open.onsuccess=async()=>{db=open.result;try{S=await idb('readonly',s=>s.get('state'));if(!S){S=fresh();await save()}else render();navigator.storage?.persist?.()}catch(e){$('#main').textContent='Could not read your data. Nothing was overwritten. Reload to retry.'}};
