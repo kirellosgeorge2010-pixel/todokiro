@@ -4,8 +4,8 @@
   "description": "Warm cream pastel stationery to-do app with category stickers, subtasks, calendar, and 24-hour auto-delete for completed tasks.",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#FDF8EE",
-  "theme_color": "#FDF8EE",
+  "background_color": "#FDF7F4",
+  "theme_color": "#FDF7F4",
   "orientation": "portrait",
   "icons": [
     {

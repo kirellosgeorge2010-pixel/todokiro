@@ -344,12 +344,11 @@
   // View 1: Tasks (Today, Next 7 days, Later, Completed)
   // =========================================================
   function sectionHeadingHtml(label, count, opts = {}) {
-    const first = esc(label.slice(0, 1));
-    const rest = esc(label.slice(1));
     const toggleAttr = opts.collapsible ? `data-action="toggle-completed-collapse"` : '';
+    const ribbonClass = opts.ribbon ? `ribbon-${opts.ribbon}` : 'ribbon-honey';
     return `
       <button type="button" class="section-header-row" ${toggleAttr}>
-        <h2 class="section-title"><span class="first-letter">${first}</span>${rest}</h2>
+        <h2 class="section-title ${ribbonClass}">${esc(label)}</h2>
         <span class="section-count-pill">${count}</span>
       </button>
     `;
@@ -450,7 +449,7 @@
             <div class="task-main-info">
               <div class="task-title">${esc(task.title)}</div>
               <div class="task-meta">
-                <span>${esc(cat ? cat.name : 'Default')}</span>
+                <span class="task-cat-chip">${esc(cat ? cat.name : 'Default')}</span>
                 ${dtLabel ? `<span>${esc(dtLabel)}</span>` : ''}
                 ${tagsHtml}
                 ${repeatHtml}
@@ -475,13 +474,51 @@
 
     if (filtered.length === 0) {
       const catLabel = activeCategoryFilter === 'all' ? '' : ` in ${getCategory(activeCategoryFilter).name}`;
+      const waitingBin = state.tasks.filter((t) => t.completed).length;
+      const autoDel = state.stats.totalAutoDeleted || 0;
       container.innerHTML = `
-        <div class="empty-state">
-          <div class="empty-illustration">${getIconSvg('emptyNote')}</div>
-          <h2>No tasks yet${esc(catLabel)}</h2>
-          <p>Tap the pencil button to add your first task. Completed tasks automatically delete after 24 hours.</p>
-          <button type="button" class="empty-add-btn" id="emptyAddTaskBtn">+ Add Task</button>
+        <section class="sticker-card is-blush has-ribbon">
+          <span class="tilted-ribbon">✦ Tasks</span>
+          <div class="hero-medallion">
+            <div class="medallion-circle">${getIconSvg('clipboard')}</div>
+            <div class="medallion-bridge">✓</div>
+            <div class="medallion-circle is-right">${getIconSvg('dockHabits')}</div>
+          </div>
+          <div class="hero-eyebrow">No tasks yet${esc(catLabel)}</div>
+          <div class="hero-big-num">0</div>
+          <div class="hero-sublabel">tasks waiting</div>
+          <div class="hero-pill-btn-wrap">
+            <button type="button" class="hero-white-pill" id="emptyAddTaskBtn">+ Add your first task</button>
+          </div>
+        </section>
+
+        <div class="twin-stat-grid">
+          <div class="twin-stat-card is-butter">
+            <div class="twin-stat-icon">🕒</div>
+            <div class="twin-stat-copy">
+              <strong>${waitingBin}</strong>
+              <span>In 24h bin</span>
+            </div>
+          </div>
+          <div class="twin-stat-card is-blush">
+            <div class="twin-stat-icon">🧹</div>
+            <div class="twin-stat-copy">
+              <strong>${autoDel}</strong>
+              <span>Auto-deleted</span>
+            </div>
+          </div>
         </div>
+
+        <button type="button" class="feature-bar-card" style="width:100%;text-align:left;" data-nav-shortcut="menu">
+          <div class="feature-bar-left">
+            <div class="feature-icon-circle">🔔</div>
+            <div class="feature-bar-copy">
+              <strong>24h Auto-Delete</strong>
+              <span>Completed tasks clear automatically after 24 hours.</span>
+            </div>
+          </div>
+          <span class="feature-gold-badge">ON</span>
+        </button>
       `;
       return;
     }
@@ -526,7 +563,7 @@
     if (todayTasks.length > 0) {
       html += `
         <section class="task-section">
-          ${sectionHeadingHtml('Today', todayTasks.length)}
+          ${sectionHeadingHtml('Today', todayTasks.length, { ribbon: 'honey' })}
           <div class="task-rows-stack">${todayTasks.map(renderTaskRow).join('')}</div>
         </section>
       `;
@@ -535,7 +572,7 @@
     if (next7Tasks.length > 0) {
       html += `
         <section class="task-section">
-          ${sectionHeadingHtml('Next 7 days', next7Tasks.length)}
+          ${sectionHeadingHtml('Next 7 days', next7Tasks.length, { ribbon: 'butter' })}
           <div class="task-rows-stack">${next7Tasks.map(renderTaskRow).join('')}</div>
         </section>
       `;
@@ -544,7 +581,7 @@
     if (laterTasks.length > 0) {
       html += `
         <section class="task-section">
-          ${sectionHeadingHtml('Later', laterTasks.length)}
+          ${sectionHeadingHtml('Later', laterTasks.length, { ribbon: 'mint' })}
           <div class="task-rows-stack">${laterTasks.map(renderTaskRow).join('')}</div>
         </section>
       `;
@@ -552,8 +589,8 @@
 
     if (completedTasks.length > 0) {
       html += `
-        <section class="task-section">
-          ${sectionHeadingHtml('Completed', completedTasks.length, { collapsible: true })}
+        <section class="task-section is-completed-box">
+          ${sectionHeadingHtml('Completed', completedTasks.length, { collapsible: true, ribbon: 'pink' })}
           <div class="section-auto-note">🕒 Auto-deletes 24h after completion</div>
           ${completedCollapsed ? '' : `<div class="task-rows-stack">${completedTasks.map(renderTaskRow).join('')}</div>`}
         </section>
@@ -590,9 +627,9 @@
 
     const weeklyBannerHtml = `
       <section class="weekly-activity-card" aria-label="Weekly Activity Log">
+        <span class="tilted-ribbon is-mint">🌿 Weekly Log</span>
         <div class="weekly-activity-head">
-          <span class="weekly-activity-title">🌿 Weekly Activity Log</span>
-          <span class="weekly-activity-hint">Tap a day for mood</span>
+          <span class="weekly-activity-hint">Tap a day to log mood</span>
         </div>
         <div class="weekly-mood-grid">${moodButtonsHtml}</div>
       </section>
@@ -601,12 +638,20 @@
     if (state.habits.length === 0) {
       container.innerHTML = `
         ${weeklyBannerHtml}
-        <div class="empty-state" style="padding-top: 28px;">
-          <div class="empty-illustration">${getIconSvg('emptyNote')}</div>
-          <h2>No habits yet</h2>
-          <p>Tap the pencil button to start tracking a daily habit with weekly streaks and a monthly dot grid.</p>
-          <button type="button" class="empty-add-btn" id="emptyAddHabitBtn">+ Add Habit</button>
-        </div>
+        <section class="sticker-card is-blush has-ribbon">
+          <span class="tilted-ribbon">✦ Habits</span>
+          <div class="hero-medallion">
+            <div class="medallion-circle">${getIconSvg('dockHabits')}</div>
+            <div class="medallion-bridge">✨</div>
+            <div class="medallion-circle is-right">${getIconSvg('heart')}</div>
+          </div>
+          <div class="hero-eyebrow">Daily streak tracker</div>
+          <div class="hero-big-num">0</div>
+          <div class="hero-sublabel">habits tracked</div>
+          <div class="hero-pill-btn-wrap">
+            <button type="button" class="hero-white-pill" id="emptyAddHabitBtn">+ Add your first habit</button>
+          </div>
+        </section>
       `;
       return;
     }
@@ -845,20 +890,23 @@
   }
 
   // =========================================================
-  // View 3: Stats & 24h Auto-Delete Log
+  // View 3: Stats & 24h Auto-Delete (Hero Sticker Layout!)
   // =========================================================
   function renderStatsView() {
     const container = $('viewStats');
-    const ongoing = state.tasks.filter((t) => !t.completed).length;
+    const todayKey = toDateKey();
+    const ongoingTasks = state.tasks.filter((t) => !t.completed);
+    const ongoing = ongoingTasks.length;
     const completedWaiting = state.tasks
       .filter((t) => t.completed)
       .sort((a, b) => (a.completedAt || 0) - (b.completedAt || 0));
     const autoDeleted = state.stats.totalAutoDeleted || 0;
-    const maxCat = Math.max(1, ...state.categories.map((c) => state.tasks.filter((t) => !t.completed && t.categoryId === c.id).length));
+    const habitsDoneToday = state.habits.filter((h) => (h.history || []).includes(todayKey)).length;
+    const maxCat = Math.max(1, ...state.categories.map((c) => ongoingTasks.filter((t) => t.categoryId === c.id).length));
 
     const catBars = state.categories
       .map((cat) => {
-        const cnt = state.tasks.filter((t) => !t.completed && t.categoryId === cat.id).length;
+        const cnt = ongoingTasks.filter((t) => t.categoryId === cat.id).length;
         const width = Math.round((cnt / maxCat) * 100);
         return `
           <div class="cat-bar-row">
@@ -870,42 +918,110 @@
       })
       .join('');
 
+    // Real upcoming tasks mapped to the "COMING UP" card style!
+    const upcoming = ongoingTasks
+      .filter((t) => t.date)
+      .sort((a, b) => a.date.localeCompare(b.date) || (a.time || '99:99').localeCompare(b.time || '99:99'))
+      .slice(0, 4);
+
+    const comingUpHtml = upcoming.length
+      ? upcoming
+          .map((t) => {
+            const isToday = t.date <= todayKey;
+            const dLabel = formatDisplayDateTime(t.date, '') || t.date;
+            const yearOrTime = t.time || t.date.slice(0, 4);
+            return `
+              <div class="coming-up-row">
+                <div class="coming-up-left">
+                  <span class="date-pill-badge ${isToday ? 'is-gold' : ''}">${esc(dLabel)}</span>
+                  <span class="coming-up-title">${esc(t.title)}</span>
+                </div>
+                <span class="coming-up-right">${esc(yearOrTime)}</span>
+              </div>
+            `;
+          })
+          .join('')
+      : `<div class="expiring-empty">No upcoming dated tasks yet.</div>`;
+
     const expiringRows = completedWaiting.length
       ? completedWaiting
           .map((t) => {
             const rem = getRemainingMs(t.completedAt);
             const urgent = rem <= URGENT_MS;
+            const cat = getCategory(t.categoryId);
             return `
-              <div class="expiring-row">
-                <span>${esc(t.title)}</span>
-                <span class="expiry-pill ${urgent ? 'is-urgent' : ''}" data-stats-expiry="${esc(t.id)}">${formatCountdown(rem)}</span>
+              <div class="coming-up-row">
+                <div class="coming-up-left">
+                  <span class="date-pill-badge ${urgent ? 'is-urgent' : 'is-gold'}" data-stats-expiry="${esc(t.id)}">${formatCountdown(rem)}</span>
+                  <span class="coming-up-title">${esc(t.title)}</span>
+                </div>
+                <span class="coming-up-right">${esc(cat ? cat.name : '')}</span>
               </div>
             `;
           })
           .join('')
-      : `<div class="expiring-empty">No completed tasks waiting to expire right now.</div>`;
+      : `<div class="expiring-empty">No completed tasks waiting to expire.</div>`;
 
     container.innerHTML = `
-      <div class="stats-cards-grid">
-        <div class="stat-box is-mint"><strong>${ongoing}</strong><span>Ongoing</span></div>
-        <div class="stat-box is-peach"><strong>${completedWaiting.length}</strong><span>In 24h Bin</span></div>
-        <div class="stat-box is-rose"><strong>${autoDeleted}</strong><span>Auto-Deleted</span></div>
+      <section class="sticker-card is-blush has-ribbon">
+        <span class="tilted-ribbon">♥ Overview</span>
+        <div class="hero-medallion">
+          <div class="medallion-circle">${getIconSvg('clipboard')}</div>
+          <div class="medallion-bridge">✓</div>
+          <div class="medallion-circle is-right">${getIconSvg('dockHabits')}</div>
+        </div>
+        <div class="hero-eyebrow">Your Tasks &amp; Habits</div>
+        <div class="hero-big-num">${ongoing}</div>
+        <div class="hero-sublabel">ongoing ${ongoing === 1 ? 'task' : 'tasks'}</div>
+        <div class="hero-pill-btn-wrap">
+          <button type="button" class="hero-white-pill" data-nav-shortcut="menu">
+            ${habitsDoneToday}/${state.habits.length} habits today ✎
+          </button>
+        </div>
+      </section>
+
+      <div class="twin-stat-grid">
+        <div class="twin-stat-card is-butter">
+          <div class="twin-stat-icon">🕒</div>
+          <div class="twin-stat-copy">
+            <strong>${completedWaiting.length}</strong>
+            <span>In 24h cleanup bin</span>
+          </div>
+        </div>
+        <div class="twin-stat-card is-blush">
+          <div class="twin-stat-icon">🧹</div>
+          <div class="twin-stat-copy">
+            <strong>${autoDeleted}</strong>
+            <span>Auto-deleted (24h)</span>
+          </div>
+        </div>
       </div>
 
-      <div class="panel-card">
+      <section class="panel-card">
+        <h3>Coming Up</h3>
+        <div class="coming-up-list">${comingUpHtml}</div>
+      </section>
+
+      <section class="panel-card">
+        <h3>24h Auto-Delete Queue</h3>
+        <div class="coming-up-list">${expiringRows}</div>
+      </section>
+
+      <section class="panel-card">
         <h3>Ongoing by Category</h3>
         ${catBars}
-      </div>
+      </section>
 
-      <div class="panel-card">
-        <h3>24h Auto-Delete Queue</h3>
-        ${expiringRows}
-      </div>
-
-      <div class="cleanup-info-card">
-        <strong>How 24h Auto-Delete Works</strong>
-        <p>Completed tasks and completed subtasks are stamped with the exact time you finish them. After 24 hours, they are automatically removed from this device.</p>
-      </div>
+      <button type="button" class="feature-bar-card" style="width:100%;text-align:left;" data-nav-shortcut="menu">
+        <div class="feature-bar-left">
+          <div class="feature-icon-circle">🔔</div>
+          <div class="feature-bar-copy">
+            <strong>24h Auto-Delete Rule</strong>
+            <span>Completed tasks &amp; subtasks remove after 24h.</span>
+          </div>
+        </div>
+        <span class="feature-gold-badge">ON</span>
+      </button>
     `;
   }
 
@@ -921,29 +1037,32 @@
     const activeMin = Math.round(timerTotalSec / 60);
 
     container.innerHTML = `
-      <div class="focus-wrap">
-        <div class="timer-ring-box">
-          <svg class="timer-svg" viewBox="0 0 200 200">
-            <circle cx="100" cy="100" r="82" class="timer-track"></circle>
-            <circle cx="100" cy="100" r="82" class="timer-progress" id="timerProgressCircle" style="stroke-dashoffset: ${offset}"></circle>
-          </svg>
-          <div class="timer-center">
-            <div class="timer-sticker">${getIconSvg('dockFocus')}</div>
-            <div class="timer-readout" id="timerReadout">${mm}:${ss}</div>
+      <section class="sticker-card is-blush has-ribbon">
+        <span class="tilted-ribbon">✦ Focus</span>
+        <div class="focus-wrap">
+          <div class="timer-ring-box">
+            <svg class="timer-svg" viewBox="0 0 200 200">
+              <circle cx="100" cy="100" r="82" class="timer-track"></circle>
+              <circle cx="100" cy="100" r="82" class="timer-progress" id="timerProgressCircle" style="stroke-dashoffset: ${offset}"></circle>
+            </svg>
+            <div class="timer-center">
+              <div class="timer-sticker">${getIconSvg('dockFocus')}</div>
+              <div class="timer-readout" id="timerReadout">${mm}:${ss}</div>
+            </div>
+          </div>
+
+          <div class="preset-row">
+            ${[5, 15, 25, 45]
+              .map((m) => `<button type="button" class="preset-chip ${activeMin === m ? 'is-active' : ''}" data-timer-min="${m}">${m} min</button>`)
+              .join('')}
+          </div>
+
+          <div class="focus-actions">
+            <button type="button" class="soft-pill-btn" id="timerResetBtn">Reset</button>
+            <button type="button" class="primary-pill-btn" id="timerToggleBtn">${timerRunning ? 'Pause' : timerRemainingSec < timerTotalSec ? 'Resume' : 'Start Focus'}</button>
           </div>
         </div>
-
-        <div class="preset-row">
-          ${[5, 15, 25, 45]
-            .map((m) => `<button type="button" class="preset-chip ${activeMin === m ? 'is-active' : ''}" data-timer-min="${m}">${m} min</button>`)
-            .join('')}
-        </div>
-
-        <div class="focus-actions">
-          <button type="button" class="soft-pill-btn" id="timerResetBtn">Reset</button>
-          <button type="button" class="primary-pill-btn" id="timerToggleBtn">${timerRunning ? 'Pause' : timerRemainingSec < timerTotalSec ? 'Resume' : 'Start Focus'}</button>
-        </div>
-      </div>
+      </section>
     `;
   }
 
@@ -1344,6 +1463,12 @@
       }
       if (e.target.closest('#emptyAddHabitBtn')) {
         openCreateHabitSheet();
+        return;
+      }
+      const shortcut = e.target.closest('[data-nav-shortcut]');
+      if (shortcut && shortcut.dataset.navShortcut === 'menu') {
+        renderMenuSheet();
+        openSheet('menuSheet');
         return;
       }
 
