@@ -1,2 +1,18 @@
-{"name":"KIRO OS","short_name":"KIRO OS","start_url":"./","scope":"./","display":"standalone","background_color":"#fdf1dc","theme_color":"#fdf1dc",
-"icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png","purpose":"any maskable"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]}
+{
+  "name": "Cozy Tasks",
+  "short_name": "Cozy Tasks",
+  "description": "Warm cream pastel stationery to-do app with category stickers, subtasks, calendar, and 24-hour auto-delete for completed tasks.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#FDF8EE",
+  "theme_color": "#FDF8EE",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

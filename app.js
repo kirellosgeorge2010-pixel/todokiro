@@ -1,150 +1,1642 @@
-const $=s=>document.querySelector(s), esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-const day=(n=0,d=new Date())=>{d=new Date(d);d.setDate(d.getDate()+n);return d.toLocaleDateString('en-CA')};
-const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-const CATS=['SAT','School','Exams','Chemistry','Mathematics','English R&W','Arabic & History','Coding','Personal','Fitness','Faith'];
-const STATUS=['Not Started','In Progress','Completed'];
-// field: [key, label, type or options]
-const SCHEMA={
- tasks:[['title','Task'],['category','Category',CATS],['priority','Priority',['High','Medium','Low']],['status','Status',STATUS],['due','Day','date'],['time','Reminder time','time'],['repeat','Repeat',['None','Daily','Weekdays','Weekly','Monthly']],['subs','Subtasks, one per line','area'],['est','Estimated minutes','number'],['goal','Goal','goal'],['notes','Notes','area']],
- goals:[['title','Title'],['description','Description','area'],['category','Category',CATS],['term','Term',['Short-term','Long-term','This week']],['due','Target date','date'],['progress','Progress % (used without milestones)','number'],['milestones','Milestones, one per line (start with x when done)','area']],
- projects:[['title','Project name'],['description','Description','area'],['stack','Technology stack'],['status','Status',['Idea','Building','Paused','Shipped']],['progress','Progress %','number'],['due','Deadline','date'],['notes','Notes','area']],
- scores:[['due','Test date','date'],['english','English (200–800)','number'],['math','Math (200–800)','number']],
- sessions:[['due','Date','date'],['type','Type',['Coding','Study','Push','Pull','Legs','Reading']],['minutes','Minutes','number'],['notes','What you did (course, exercises)','area']],
- journal:[['due','Date','date'],['type','Type',['Journal','Self-reflection','Prayer','Bible reading']],['notes','Entry','area']]};
-let S, filter={q:'',cat:''}, db;
-const fresh=()=>({tasks:[],goals:[],projects:[],sessions:[],journal:[],scores:[],hide:[]});
-const idb=(mode,fn)=>new Promise((ok,no)=>{const t=db.transaction('kv',mode),r=fn(t.objectStore('kv'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)});
-const toast=m=>$('#toast').textContent=m;
-async function save(){try{track();await idb('readwrite',s=>s.put(S,'state'));toast('')}catch(e){toast('Not saved: '+e?.message+'. Export a backup in Settings.')}render()}
-const pct=(a,b)=>b?Math.round(a/b*100):0;
-const goalPct=g=>{const m=(g.milestones||'').split('\n').filter(x=>x.trim());return m.length?pct(m.filter(x=>/^x /i.test(x)).length,m.length):Math.min(100,+g.progress||0)};
-const bar=v=>`<progress max="100" value="${+v||0}"></progress>`;
-const card=(h,b)=>`<section class="card"><h2>${h}</h2>${b}</section>`;
-const addBtn=(k,l)=>`<button data-new="${k}">${l}</button>`;
-const EMO={SAT:['🎯','#dbe8ff'],School:['🎒','#ffe9d2'],Exams:['📝','#ffdfe3'],Chemistry:['🧪','#dcf5e4'],Mathematics:['📐','#e4e1ff'],'English R&W':['📖','#d9f1f8'],'Arabic & History':['🏛️','#f6ead5'],Coding:['💻','#dbe8ff'],Personal:['🌱','#dcf5e4'],Fitness:['🏋️','#ffdfe3'],Faith:['🙏','#fff0c7']};
-let sel=day();
-function row(k,x){if(k=='tasks'){const d=x.status=='Completed',e=EMO[x.category]||['✨'],late=!d&&x.due&&x.due<day(),subs=(x.subs||'').split('\n').filter(a=>a.trim());
- return `<div class="task ${d?'done':''}" style="--t:${e[1]}"><button class="check" data-done="${x.id}" aria-label="Toggle complete">${d?'✓':''}</button>${cat(e[1],e[0])}<button class="body" data-edit="tasks:${x.id}"><b>${esc(x.title)}</b><small><span class="chip">${esc(x.category)}</span><span class="chip ${late?'late':''}">${x.due==day()?'Today':esc(x.due||'No date')} ${esc(x.time||(x.at?'≈'+x.at:''))}</span>${+x.est?`<span class="chip">⏱ ${+x.est} min</span>`:''}${x.priority=='High'?'<span class="chip late">︽ High</span>':''}${x.repeat&&x.repeat!='None'?'🔁':''}</small></button>${d?'':`${x.time&&x.due?`<button class="mini" data-ics="${x.id}" aria-label="Add alarm to phone calendar">📅</button>`:''}<button class="mini" data-move="${x.id}" aria-label="Move to next day">›</button>`}${subs.map((a,i)=>`<button class="sub" data-sub="${x.id}:${i}">${/^x /i.test(a)?'● <s>'+esc(a.slice(2))+'</s>':'○ '+esc(a)}</button>`).join('')}</div>`}
- const name=k=='scores'?`${+x.english+ +x.math} total (English ${esc(x.english)}, Math ${esc(x.math)})`:esc(x.title||x.type);
- const meta=[x.due,x.category,x.status,x.stack,x.minutes&&x.minutes+' min',x.description,x.notes].filter(Boolean).map(esc).join(' · ');
- const extra=k=='goals'?bar(goalPct(x))+`<small>${goalPct(x)}%${goalPct(x)==100?' 🏆':''} · Tasks: ${S.tasks.filter(a=>a.goal==x.id).map(a=>esc(a.title)).join(', ')||'none'}</small>`:k=='projects'?bar(x.progress):'';
- return `<div class="task"><button class="body" data-edit="${k}:${x.id}"><b>${name}</b><small>${meta}</small>${extra}</button></div>`}
-const list=(k,a=S[k],empty='Nothing here yet.')=>a.map(x=>row(k,x)).join('')||`<p><small>${empty}</small></p>`;
-const byDue=a=>[...a].sort((x,y)=>(x.due||'9').localeCompare(y.due||'9'));
-function chart(vals,labels){if(!vals.length)return'<small>No data yet.</small>';const max=Math.max(...vals,1),w=300/vals.length;
- return `<svg class="chart" viewBox="0 0 300 130">${vals.map((v,i)=>`<g><title>${esc(labels[i])}: ${v}</title><rect x="${i*w+w*.15}" y="${110-v/max*95}" width="${w*.7}" height="${v/max*95}" rx="3" fill="#f4705c" stroke="#231f20"/><text x="${i*w+w/2}" y="${104-v/max*95}" fill="#231f20" font-size="9" text-anchor="middle">${v}</text><text x="${i*w+w/2}" y="124" fill="#6d675f" font-size="8" text-anchor="middle">${esc(labels[i])}</text></g>`).join('')}</svg>`}
-const last=n=>[...Array(n)].map((_,i)=>day(i-n+1));
-const doneOn=d=>S.tasks.filter(t=>t.doneAt==d).length;
-const mins=(d,types)=>S.sessions.filter(s=>s.due==d&&types.includes(s.type)).reduce((a,s)=>a+ +s.minutes,0);
-const rate=a=>pct(a.filter(t=>t.status=='Completed').length,a.length);
-const week=()=>{const start=day(-new Date().getDay());return[...Array(7)].map((_,i)=>day(i,start+'T12:00'))}; // Saturday first
-function streak(){let n=0,i=doneOn(day())?0:-1;while(doneOn(day(i))){n++;i--}return n}
-const best=()=>Math.max(0,...S.scores.map(s=>+s.english+ +s.math));
-const now=()=>new Date().toTimeString().slice(0,5);
-setInterval(()=>{const t=$('#time');if(t)t.textContent=now()},10000);
-const FACES=[['😄','great','#f48fb1'],['🙂','good','#8fd9b6'],['😐','okay','#ffd66b'],['😔','low','#8ec5f7'],['😤','stressed','#ffab76']];
-let tab='Today',undo;
-const tg=()=>({coding:60,gym:3,daily:180,start:16,...S.targets});
-function habits(){const c=mins(day(),['Coding']),w=week(),g=S.sessions.filter(x=>w.includes(x.due)&&['Push','Pull','Legs'].includes(x.type)).length,T=tg();
- return `<section class="card"><h2>Habits</h2><small>💻 Coding today: ${c} of ${T.coding} min</small>${bar(pct(c,T.coding))}<div class="chips">${[15,30,60].map(n=>`<button data-log="Coding:${n}">+${n} min</button>`).join('')}</div><small>🏋️ Gym this week: ${g} of ${T.gym}</small>${bar(pct(g,T.gym))}<div class="chips">${['Push','Pull','Legs'].map(n=>`<button data-log="${n}:60">${n} ✓</button>`).join('')}</div></section>`}
-async function offerUndo(msg,fn){undo=fn;await save();$('#toast').innerHTML=`${msg} <button id="undo">Undo</button>`;clearTimeout(offerUndo.t);offerUndo.t=setTimeout(()=>toast(''),6000)}
-function ics(t){const d=(t.due+'T'+t.time).replace(/[-:]/g,'')+'00',txt=`BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//KIRO OS//EN\r\nBEGIN:VEVENT\r\nUID:${t.id}@kiro\r\nDTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d+/g,'')}\r\nDTSTART:${d}\r\nDURATION:PT30M\r\nSUMMARY:${t.title.replace(/[\\;,]/g,'\\$&')}\r\nBEGIN:VALARM\r\nTRIGGER:PT0M\r\nACTION:DISPLAY\r\nDESCRIPTION:Reminder\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR`;
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/calendar'}));a.download='reminder.ics';a.click()}
-async function notify(title){try{if(Notification.permission!='granted')return;const r=await navigator.serviceWorker?.getRegistration();r?r.showNotification('KIRO OS',{body:title,icon:'icon-192.png'}):new Notification('KIRO OS',{body:title})}catch(e){}}
-setInterval(()=>{if(!S)return;const now=Date.now();for(const t of S.tasks){const k=t.due+'T'+t.time,at=+new Date(k);if(t.time&&t.status!='Completed'&&t.told!=k&&at<=now&&now-at<432e5){t.told=k;sound('done');notify(t.title);save().then(()=>toast('⏰ '+t.title))}}},15000);
-// Smart planner: keyword rules that run on the device
-const GUESS=[[/\bsat\b|bluebook|practice test/i,'SAT',60],[/exam|quiz|midterm|final/i,'Exams',90],[/chem/i,'Chemistry',45],[/math|algebra|calculus|geometry/i,'Mathematics',45],[/english|essay|reading passage|writing/i,'English R&W',45],[/arabic|history|عربي|تاريخ/i,'Arabic & History',45],[/cod(e|ing)|bug|app\b|game|website|project|python|react/i,'Coding',60],[/gym|workout|push|pull day|leg day|run\b/i,'Fitness',60],[/pray|bible|church|reflect/i,'Faith',20],[/homework|assignment|school/i,'School',45],[/read|journal|book/i,'Personal',30],[/call|message|email|reply|buy|pay|send/i,null,10]];
-function guess(t){const g=GUESS.find(a=>a[0].test(t.title));let m=g?g[2]:30;const said=t.title.match(/(\d+)\s*(min|hour|hr|h\b)/i);if(said)m=+said[1]*(/^h/i.test(said[2])?60:1);else if(/review|quick|check/i.test(t.title))m=Math.min(m,20);return{category:g?.[1]||t.category,est:m}}
-function plan(){const T=tg(),rank={High:0,Medium:1,Low:2},clock=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0'),now=new Date(),used={};
- const open=S.tasks.filter(t=>t.status!='Completed').map(t=>{const g=guess(t);return{t,category:t.category=='Personal'?g.category:t.category,est:+t.est||g.est,fixed:t.due>day()||!!t.time}});
- if(!open.length)return toast('Add some tasks first.');
- open.sort((a,b)=>b.fixed-a.fixed||rank[a.t.priority]-rank[b.t.priority]||(a.t.due||'9').localeCompare(b.t.due||'9'));
- for(const p of open){let n=0,d=p.fixed&&p.t.due>=day()?p.t.due:day();
-  const begin=d=>d==day()?Math.max(T.start*60,Math.ceil((now.getHours()*60+now.getMinutes())/15)*15):T.start*60;
-  if(!p.fixed)while(n<60&&((used[d]||0)+p.est>T.daily||begin(d)+(used[d]||0)+p.est>1440)&&(used[d]||p.est<=T.daily||begin(d)+p.est>1440))d=day(++n);
-  p.due=d;p.at=p.t.time||clock(Math.min(1425,begin(d)+(used[d]||0)));used[d]=(used[d]||0)+p.est+(p.t.time?0:10)}
- const text=[...open].sort((a,b)=>(a.due+a.at).localeCompare(b.due+b.at)).slice(0,15).map(p=>`${p.due==day()?'Today':p.due.slice(5)} ${p.at} · ${p.t.title} (${p.est} min)`).join('\n');
- if(!confirm('Suggested plan:\n\n'+text+(open.length>15?`\n…and ${open.length-15} more`:'')+'\n\nApply it?'))return;
- const old=JSON.stringify(S.tasks);for(const p of open)Object.assign(p.t,{category:p.category,est:p.est,due:p.due,at:p.at});sound('done');offerUndo('Tasks planned.',()=>S.tasks=JSON.parse(old))}
-const PAGES={
- Home(){const wk=week(),show=k=>!S.hide.includes(k),a=S.tasks.filter(t=>t.due==sel),dn=a.filter(t=>t.status=='Completed').length,h=new Date().getHours();
-  const sec=(t,b)=>`<section class="card"><h2>${t}</h2>${b}</section>`;
-  return `<h1>Good ${h<12?'morning ☀️':h<18?'afternoon 🌤️':'evening 🌙'}</h1>
-  ${show('week')?`<p class="sub">Week of ${new Date(wk[0]+'T12:00').toLocaleDateString('en',{month:'long',day:'numeric'})}</p><div class="week">${wk.map(d=>{const n=new Date(d+'T12:00');return `<button data-day="${d}" class="${d==sel?'on':''} ${n.getDay()>4?'end':''}"><small>${n.toLocaleDateString('en',{weekday:'short'})}</small><b>${+d.slice(8)}</b></button>`}).join('')}</div>`:''}
-  ${show('today')?sec(sel==day()?'Today':new Date(sel+'T12:00').toDateString().slice(0,10),`<p class="sub">You completed <em>${dn}</em>/${a.length} tasks</p>${list('tasks',a,'Nothing planned. Tap + to add a to-do.')}`):''}
-  ${habits()}
-  ${show('stats')?`<div class="tiles">${[['🔥',streak(),'day streak','#ffe9d2'],['🎯',best()||'–','SAT best','#dbe8ff'],['💻',+(mins(day(),['Coding'])/60).toFixed(1)+'h','coded today','#e4e1ff'],['🏋️',S.sessions.filter(x=>wk.includes(x.due)&&['Push','Pull','Legs'].includes(x.type)).length,'gym this week','#ffdfe3']].map(t=>`<a href="#Stats" style="--t:${t[3]}">${t[0]}<b>${t[1]}</b><small>${t[2]}</small></a>`).join('')}</div>`:''}
-  ${sec('How do you feel?',`<div class="moods">${FACES.map((f,i)=>`<button data-mood="${i}" class="${S.moods?.[day()]===i?'on':''}">${f[0]}<small>${f[1]}</small></button>`).join('')}</div>`)}
-  ${show('upcoming')?sec('Coming up',list('tasks',byDue(S.tasks.filter(t=>t.status!='Completed'&&t.due>day())).slice(0,4))):''}
-  ${show('goals')?sec('Goals',S.goals.slice(0,4).map(g=>`<div><small>${esc(g.title)} · ${goalPct(g)}%</small>${bar(goalPct(g))}</div>`).join('')||'<p class="sub">Add your first goal.</p>'):''}
-  ${show('quote')?sec('✨','You don’t have to be perfect, just consistent.'):''}
-  ${show('links')?sec('Quick links',[['VS Code','https://vscode.dev'],['YouTube','https://youtube.com'],['Notion','https://notion.so'],['Drive','https://drive.google.com']].map(l=>`<a class="pill" href="${l[1]}" target="_blank" rel="noopener">${l[0]}</a>`).join('')):''}`},
- Tasks(){const q=filter.q.toLowerCase(),all=S.tasks.filter(t=>(!filter.cat||t.category==filter.cat)&&(t.title+(t.notes||'')).toLowerCase().includes(q)),rank={High:0,Medium:1,Low:2};
-  const open=all.filter(t=>t.status!='Completed').sort((a,b)=>(a.due||'9').localeCompare(b.due||'9')||rank[a.priority]-rank[b.priority]);
-  const sec=(n,a)=>a.length?`<h3>${n}<span>${a.length}</span></h3>${list('tasks',a)}`:'';
-  return `<header class="bar"><button data-cat="" aria-label="All categories">▦</button><b>${esc(filter.cat||'All Tasks')}</b><button id="find" aria-label="Search">☰</button></header>
-  <input id="q" placeholder="Search tasks" value="${esc(filter.q)}" class="${finding||filter.q?'':'hide'}">
-  <div class="cats">${CATS.map(c=>`<button data-cat="${c}" class="${filter.cat==c?'on':''}" aria-label="${c}">${cat(EMO[c][1],EMO[c][0])}<small>${S.tasks.filter(t=>t.category==c&&t.status!='Completed').length}</small></button>`).join('')}</div>
-  <button id="plan" class="ai">✨ Plan my tasks</button>
-  <input id="quick" placeholder="✨ New task, then press Enter" enterkeyhint="done">
-  ${sec('Overdue',open.filter(t=>t.due&&t.due<day()))}${sec('Today',open.filter(t=>!t.due||t.due==day()))}${sec('Next 7 days',open.filter(t=>t.due>day()&&t.due<=day(7)))}${sec('Later',open.filter(t=>t.due>day(7)))}${sec('Completed',all.filter(t=>t.status=='Completed'))}
-  ${all.length?'':`<div class="empty">${cat('#ffd9a0','💤')}<p>No tasks yet. Add your first one.</p></div>`}`},
- Study(){return `<h1>Study planner</h1>${addBtn('goals','Add weekly goal')} ${addBtn('scores','Record SAT score')} ${addBtn('sessions','Log session')}<div class="grid">${week().map(d=>card(new Date(d+'T12:00').toDateString().slice(0,10),list('tasks',S.tasks.filter(t=>t.due==d),'Free'))).join('')}</div>${card('Weekly goals',list('goals',S.goals.filter(g=>g.term=='This week')))}${card('SAT scores',list('scores',byDue(S.scores)))}${card('Sessions and workouts',list('sessions',byDue(S.sessions).reverse()))}`},
- Projects(){return `<h1>Projects</h1>${addBtn('projects','Add project')}${card('',list('projects'))}`},
- Goals(){return `<h1>Goals</h1>${addBtn('goals','Add goal')}${card('',list('goals'))}`},
- Stats(){const d=last(7),l=d.map(x=>x.slice(8)),sc=byDue(S.scores).slice(-8),m=day().slice(0,7),mt=S.tasks.filter(t=>t.due?.startsWith(m));
-  return `<h1>Statistics</h1><div class="grid">${card('Tasks completed per day',chart(d.map(doneOn),l))}${card('Coding hours',chart(d.map(x=>+(mins(x,['Coding'])/60).toFixed(1)),l))}${card('Study minutes',chart(d.map(x=>mins(x,['Study','Reading'])),l))}${card('Gym sessions',chart(['Push','Pull','Legs'].map(t=>S.sessions.filter(s=>s.type==t&&s.due?.startsWith(m)).length),['Push','Pull','Legs']))}${card('SAT progression',chart(sc.map(s=>+s.english+ +s.math),sc.map(s=>s.due.slice(5))))}${card('Completion',`Week ${rate(S.tasks.filter(t=>week().includes(t.due)))}%${bar(rate(S.tasks.filter(t=>week().includes(t.due))))}Month ${rate(mt)}%${bar(rate(mt))}Goals achieved: ${S.goals.filter(g=>goalPct(g)==100).length} of ${S.goals.length}`)}</div>`},
- Journal(){return `<h1>Journal</h1>${addBtn('journal','New entry')}${card('',list('journal',byDue(S.journal).reverse()))}`},
- Settings(){return `<h1>Settings</h1>${syncCard()}${card('Daily targets',`<label>Coding minutes per day <input type="number" min="1" data-tg="coding" value="${+tg().coding}"></label><label>Gym sessions per week <input type="number" min="1" data-tg="gym" value="${+tg().gym}"></label><label>Planner: minutes of tasks per day <input type="number" min="15" data-tg="daily" value="${+tg().daily}"></label><label>Planner: start hour (0–23) <input type="number" min="0" max="23" data-tg="start" value="${+tg().start}"></label>`)}${card('Reminders',`<button id="notif">Turn on notifications</button><p class="sub">Reminders ring while KIRO OS is open. For an alarm when it is closed, tap 📅 on a timed task.</p>`)}${card('Sound',`<label><input type="checkbox" id="snd" ${S.mute?'':'checked'}> Sound effects</label>`)}${card('Home widgets',['stats','today','upcoming','goals','week','links','quote'].map(k=>`<label><input type="checkbox" data-w="${k}" ${S.hide.includes(k)?'':'checked'}> ${k}</label><br>`).join(''))}${card('Backup','<button id="exp">Export JSON</button> <p>Import a backup: <input type="file" id="imp" accept=".json"></p>')}${card('Danger zone','<button id="wipe">Clear all data</button>')}`}};
-const page=()=>PAGES[location.hash.slice(1)]?location.hash.slice(1):'Tasks';
-const cat=(c,b='')=>`<svg class="cat" viewBox="0 0 48 48" aria-hidden="true"><rect x="5" y="5" width="36" height="36" rx="13" fill="${c}" stroke="#4a3528" stroke-width="2.2"/><text x="23" y="33" text-anchor="middle" font-size="27" font-weight="900" fill="#4a3528" font-family="system-ui,sans-serif">K</text><text x="31" y="46" font-size="16">${b}</text></svg>`;
-const NAV={Tasks:['#ffbe55','✅'],Home:['#9ecbff','🏠'],Settings:['#cdbbff','⚙️']};
-const MORE={Study:'📚',Projects:'🧩',Goals:'🎯',Stats:'📊',Journal:'📔'};
-function render(){const p=page();$('#nav').classList.remove('open');
- $('#nav').innerHTML=`<div class="sheet">${Object.keys(MORE).map(n=>`<a href="#${n}">${cat('#ffe2b0',MORE[n])}<small>${n}</small></a>`).join('')}</div>`+Object.keys(NAV).map(n=>`<a href="#${n}" class="${n==p?'on':''}">${cat(...NAV[n])}<span>${n}</span></a>`).join('')+`<button id="more" class="${MORE[p]?'on':''}">${cat('#a8dcb5','✨')}<span>More</span></button>`;
- $('#add').innerHTML=cat('#ff9d76','➕');$('#main').innerHTML=PAGES[p]()}
-let finding=false;
-const calm=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
-function fx(x,y,cls,txt='',dx=0,dy=0){if(calm())return;const e=document.createElement('i');e.className=cls;e.textContent=txt;e.style.cssText=`left:${x}px;top:${y}px;--x:${dx}px;--y:${dy}px`;document.body.append(e);setTimeout(()=>e.remove(),800)}
-document.addEventListener('pointerdown',e=>{if(e.target.closest('button,a,input,select')){fx(e.clientX,e.clientY,'ripple');navigator.vibrate?.(8)}});
-document.addEventListener('click',e=>{const b=e.target.closest('[data-done]');if(b&&!b.closest('.done')){const r=b.getBoundingClientRect();['✨','✨','💛','✨','⭐','✨','🧡','✨'].forEach((c,i)=>fx(r.x+15,r.y+15,'pop',c,Math.cos(i*.8)*70,Math.sin(i*.8)*70))}},true);
-let ac;function sound(n){if(S?.mute)return;try{ac=ac||new AudioContext();ac.resume();({tap:[520],done:[660,880,1320],add:[520,780],del:[300,180]})[n].forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+i*.08;o.frequency.value=f;g.gain.setValueAtTime(.12,t);g.gain.exponentialRampToValueAtTime(.001,t+.14);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.15)})}catch(e){}}
-function form(k,id){const x=S[k].find(a=>a.id==id)||{due:location.hash&&location.hash!='#Home'?day():sel,priority:'Medium',category:'School'},d=$('#dlg');
- d.innerHTML=`<form method="dialog">${SCHEMA[k].map(([n,l,t='text'])=>{const v=esc(x[n]);const o=t=='goal'?[['','None'],...S.goals.map(g=>[g.id,g.title])]:Array.isArray(t)&&t.map(a=>[a,a]);
-  return `<label>${l}${o?`<select name="${n}">${o.map(([a,b])=>`<option value="${esc(a)}" ${a==x[n]?'selected':''}>${esc(b)}</option>`).join('')}</select>`:t=='area'?`<textarea name="${n}" rows="3">${v}</textarea>`:`<input name="${n}" type="${t}" value="${v}" ${n=='title'||n=='due'&&k!='goals'&&k!='projects'&&k!='tasks'?'required':''} ${n=='english'||n=='math'?'min="200" max="800" required':''} ${n=='progress'?'min="0" max="100"':''}>`}</label>`}).join('')}<button value="ok">Save</button> <button value="no" formnovalidate>Cancel</button> ${id?'<button value="del" formnovalidate>Delete</button>':''}</form>`;
- d.returnValue='';d.onclose=()=>{const r=d.returnValue;if(r=='del'&&confirm('Delete this item?')){const old=S[k].find(a=>a.id==id);S[k]=S[k].filter(a=>a.id!=id);sound('del');return offerUndo('Deleted.',()=>S[k].push(old))}
-  else if(r=='ok'){sound('add');const n={...x,...Object.fromEntries(new FormData(d.querySelector('form'))),id:id||uid()};if(k=='tasks')stamp(n);const i=S[k].findIndex(a=>a.id==id);i<0?S[k].push(n):S[k][i]=n}else return;save()};d.showModal()}
-function nextDay(t){let d=new Date((t.due||day())+'T12:00');if(t.repeat=='Monthly')d.setMonth(d.getMonth()+1);else d.setDate(d.getDate()+(t.repeat=='Weekly'?7:1));while(t.repeat=='Weekdays'&&d.getDay()>4)d.setDate(d.getDate()+1);return day(0,d)}
-function stamp(t){if(t.status!='Completed'){delete t.doneAt;return}if(t.doneAt)return;t.doneAt=day();
- if(t.repeat&&t.repeat!='None'&&!t.spawned){t.spawned=true;S.tasks.push({...t,id:uid(),status:'Not Started',spawned:false,doneAt:undefined,told:undefined,subs:(t.subs||'').replace(/^x /gim,''),due:nextDay(t)})}}
-document.onkeydown=e=>{if(e.key=='Enter'&&e.target.id=='quick'&&e.target.value.trim()){const v=e.target.value;e.target.value='';if(tab=='Done')tab='Today';addLines(v)}};
-document.onclick=e=>{const b=e.target.closest('button,#nav a');if(!b||!S)return;const d=b.dataset;
- if(!d.done)sound('tap');
- if(d.day){sel=d.day;render()}
- if(d.tab){tab=d.tab;render()}
- if(d.cat!==undefined){filter.cat=filter.cat==d.cat?'':d.cat;render()}
- if(b.id=='plan'){const q=$('#quick');if(q?.value.trim())document.onkeydown({key:'Enter',target:q});plan()}
- if(b.id=='find'){finding=!finding;if(!finding)filter.q='';render();$('#q').focus()}
- if(d.log){const[type,m]=d.log.split(':'),n={id:uid(),due:day(),type,minutes:+m};S.sessions.push(n);sound('done');offerUndo(`Logged ${type}.`,()=>S.sessions=S.sessions.filter(x=>x!=n))}
- if(d.sub){const[id,i]=d.sub.split(':'),t=S.tasks.find(a=>a.id==id),l=t.subs.split('\n').filter(a=>a.trim());l[i]=/^x /i.test(l[i])?l[i].slice(2):'x '+l[i];t.subs=l.join('\n');save()}
- if(d.ics)ics(S.tasks.find(a=>a.id==d.ics));
- if(b.id=='undo'&&undo){undo();undo=null;save()}
- if(b.id=='notif'){if(!window.Notification)toast('This browser has no notifications.');else Notification.requestPermission().then(p=>{toast(p=='granted'?'Notifications on':'Notifications are blocked in browser settings');notify('Reminders are on')})}
- if(b.id=='more'){$('#nav').classList.toggle('open');return}
- if(d.mood){S.moods={...S.moods,[day()]:+d.mood};save()}
- if(b.id=='add')form('tasks');if(d.new)form(d.new);if(d.edit)form(...d.edit.split(':'));
- if(d.done){const t=S.tasks.find(a=>a.id==d.done);t.status=t.status=='Completed'?'Not Started':'Completed';sound(t.status=='Completed'?'done':'tap');stamp(t);save()}
- if(d.move){const t=S.tasks.find(a=>a.id==d.move);t.due=day(1,(t.due||day())+'T12:00');save()}
- if(b.id=='exp'){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));a.download=`kiro-backup-${day()}.json`;a.click()}
- if(b.id=='wipe'&&confirm('Erase ALL data? Export a backup first. This cannot be undone.')){disconnect();S=fresh();S.scores=[];prev=null;save()}};
-document.onchange=async e=>{const t=e.target;
- if(t.id=='q'||t.id=='cat'){filter[t.id]=t.value;render()}
- if(t.dataset.tg){S.targets={...tg(),[t.dataset.tg]:Math.max(1,+t.value||1)};save()}
- if(t.id=='snd'){S.mute=!t.checked;save()}
- if(t.dataset.w){S.hide=t.checked?S.hide.filter(k=>k!=t.dataset.w):[...S.hide,t.dataset.w];save()}
- if(t.id=='imp'&&t.files[0])try{const n=JSON.parse(await t.files[0].text());if(!Object.keys(SCHEMA).every(k=>Array.isArray(n[k])&&n[k].every(x=>x&&/^[a-z0-9]+$/.test(x.id))))throw Error('not a KIRO OS backup');if(confirm('Replace current data with this backup?')){S={...fresh(),...n};prev=null;save()}}catch(x){toast('Import failed: '+x.message)}};
-onhashchange=()=>{if(!S)return;scrollTo(0,0);render();const m=$('#main');m.classList.remove('enter');void m.offsetWidth;m.classList.add('enter')};
-const open=indexedDB.open('kiro-os',1);open.onupgradeneeded=()=>open.result.createObjectStore('kv');
-open.onerror=()=>$('#main').textContent='Storage could not open. Nothing was changed. Try outside private mode.';
-open.onsuccess=async()=>{db=open.result;try{S=await idb('readonly',s=>s.get('state'));if(!S){S=fresh();await save()}else render();prev={items:flat(),prefs:prefs()};cfg=await idb('readonly',s=>s.get('sync'));if(cfg){show('Connected');sync()}navigator.storage?.persist?.()}catch(e){$('#main').textContent='Could not read your data. Nothing was overwritten. Reload to retry.'}};
-if(location.protocol!='file:')navigator.serviceWorker?.register('sw.js');
+/* =========================================================
+   Cozy Tasks — Clean State, Stationery UI & 24h Auto-Delete
+   ========================================================= */
+(function () {
+  'use strict';
+
+  const STORAGE_KEY = 'cozy_tasks_v2';
+  const LEGACY_STORAGE_KEY = 'buddy_todo_state_v1';
+  const AUTO_DELETE_MS = 24 * 60 * 60 * 1000; // 24 hours
+  const URGENT_MS = 60 * 60 * 1000; // Last 1 hour
+  const TIMER_CIRCUMFERENCE = 2 * Math.PI * 82;
+
+  const TAG_OPTIONS = ['🥦', '🍪', '🦷', '📚', '🏠', '💪', '⭐', '☕', '🎵', '💊'];
+  const DEFAULT_CATEGORIES = [
+    { id: 'cat_default', name: 'Default', theme: 'mint', icon: 'clipboard' },
+    { id: 'cat_family', name: 'Family', theme: 'peach', icon: 'burger' },
+    { id: 'cat_study', name: 'Study', theme: 'rose', icon: 'backpack' },
+    { id: 'cat_pet', name: 'Pet', theme: 'lilac', icon: 'pet' },
+    { id: 'cat_health', name: 'Health', theme: 'sage', icon: 'heart' }
+  ];
+  const ICON_BY_THEME = {
+    mint: 'clipboard',
+    peach: 'burger',
+    rose: 'backpack',
+    lilac: 'pet',
+    sage: 'heart'
+  };
+
+  const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const MONTH_FULL = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+  const WEEK_DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const MOOD_CYCLE = ['moodEmpty', 'moodOnion', 'moodHappy', 'moodCalm', 'moodMeh'];
+
+  const $ = (id) => document.getElementById(id);
+
+  // Runtime UI state
+  let activeNavTab = 'tasks'; // 'tasks' | 'calendar' | 'stats' | 'focus'
+  let activeCategoryFilter = 'all'; // 'all' or categoryId
+  let completedCollapsed = false;
+  let activeSheetId = null;
+
+  // Calendar view state
+  let calViewYear = new Date().getFullYear();
+  let calViewMonth = new Date().getMonth();
+  let calSelectedDate = toDateKey();
+
+  // Task form draft state
+  let draftCategoryId = 'cat_default';
+  let draftPriority = 'normal';
+  let draftRepeat = false;
+  let draftTags = [];
+  let draftSubtasks = [];
+  let newCatTheme = 'mint';
+
+  // Habit form draft state
+  let draftHabitCategoryId = 'cat_health';
+  let draftHabitGoal = 6;
+
+  // Focus timer state
+  let timerTotalSec = 25 * 60;
+  let timerRemainingSec = 25 * 60;
+  let timerRunning = false;
+  let timerIntervalId = null;
+
+  // Persistent state — starts completely empty (NO sample tasks!)
+  let state = loadState();
+
+  function uid(prefix = 'id') {
+    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  function toDateKey(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function offsetDateKey(daysDelta) {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() + daysDelta);
+    return toDateKey(d);
+  }
+
+  function createEmptyState() {
+    return {
+      categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
+      tasks: [],
+      habits: [],
+      weeklyMoods: {},
+      stats: {
+        totalAutoDeleted: 0,
+        totalCompletedEver: 0
+      }
+    };
+  }
+
+  function loadState() {
+    try {
+      // Remove legacy demo state if present so the user gets a clean empty app
+      if (localStorage.getItem(LEGACY_STORAGE_KEY)) {
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+      }
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) {
+        const empty = createEmptyState();
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(empty));
+        return empty;
+      }
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.tasks)) {
+        return createEmptyState();
+      }
+      if (!Array.isArray(parsed.categories) || parsed.categories.length === 0) {
+        parsed.categories = DEFAULT_CATEGORIES.map((c) => ({ ...c }));
+      }
+      if (!Array.isArray(parsed.habits)) {
+        parsed.habits = [];
+      }
+      if (!parsed.weeklyMoods || typeof parsed.weeklyMoods !== 'object') {
+        parsed.weeklyMoods = {};
+      }
+      if (!parsed.stats) {
+        parsed.stats = { totalAutoDeleted: 0, totalCompletedEver: 0 };
+      }
+      return parsed;
+    } catch (_err) {
+      return createEmptyState();
+    }
+  }
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (_err) {
+      // ignore quota errors
+    }
+  }
+
+  function esc(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function getCategory(catId) {
+    return state.categories.find((c) => c.id === catId) || state.categories[0];
+  }
+
+  function getIconSvg(name) {
+    const icons = window.COZY_ICONS || {};
+    return icons[name] || icons.clipboard || '';
+  }
+
+  function formatDisplayDateTime(dateKey, timeStr) {
+    if (!dateKey && !timeStr) return '';
+    let out = '';
+    if (dateKey) {
+      const parts = dateKey.split('-');
+      if (parts.length === 3) {
+        const mIdx = Math.max(0, Math.min(11, Number(parts[1]) - 1));
+        out = `${MONTH_NAMES[mIdx]} ${Number(parts[2])}`;
+      }
+    }
+    if (timeStr) {
+      out = out ? `${out} ${timeStr}` : timeStr;
+    }
+    return out;
+  }
+
+  // =========================================================
+  // 24-Hour Auto-Delete Engine
+  // =========================================================
+  function purgeExpiredTasks(now = Date.now(), silent = false) {
+    let removedCount = 0;
+    let mutated = false;
+    const kept = [];
+
+    for (const task of state.tasks) {
+      if (task.completed) {
+        if (typeof task.completedAt !== 'number' || Number.isNaN(task.completedAt)) {
+          task.completedAt = now;
+          mutated = true;
+        }
+        if (now - task.completedAt >= AUTO_DELETE_MS) {
+          removedCount += 1;
+          mutated = true;
+          continue;
+        }
+      } else if (Array.isArray(task.subtasks) && task.subtasks.length > 0) {
+        const nextSubs = [];
+        for (const sub of task.subtasks) {
+          if (sub.completed) {
+            if (typeof sub.completedAt !== 'number' || Number.isNaN(sub.completedAt)) {
+              sub.completedAt = now;
+              mutated = true;
+            }
+            if (now - sub.completedAt >= AUTO_DELETE_MS) {
+              removedCount += 1;
+              mutated = true;
+              continue;
+            }
+          }
+          nextSubs.push(sub);
+        }
+        task.subtasks = nextSubs;
+      }
+      kept.push(task);
+    }
+
+    if (removedCount > 0) {
+      state.tasks = kept;
+      state.stats.totalAutoDeleted = (state.stats.totalAutoDeleted || 0) + removedCount;
+      saveState();
+      if (!silent) {
+        showToast(`${removedCount} completed ${removedCount === 1 ? 'item' : 'items'} auto-deleted (24h)`);
+      }
+      return true;
+    }
+    if (mutated) saveState();
+    return false;
+  }
+
+  function getRemainingMs(completedAt, now = Date.now()) {
+    if (!completedAt) return AUTO_DELETE_MS;
+    return Math.max(0, completedAt + AUTO_DELETE_MS - now);
+  }
+
+  function formatCountdown(ms) {
+    if (ms <= 0) return 'Deleting...';
+    const totalSec = Math.ceil(ms / 1000);
+    const hours = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    if (hours >= 1) {
+      return `${hours}h ${String(mins).padStart(2, '0')}m`;
+    }
+    return `${mins}m ${String(secs).padStart(2, '0')}s`;
+  }
+
+  function showToast(msg) {
+    const host = $('toastHost');
+    if (!host) return;
+    const pill = document.createElement('div');
+    pill.className = 'toast-pill';
+    pill.textContent = msg;
+    host.appendChild(pill);
+    setTimeout(() => {
+      pill.style.opacity = '0';
+      pill.style.transition = 'opacity 0.24s ease';
+      setTimeout(() => pill.remove(), 250);
+    }, 2600);
+  }
+
+  // =========================================================
+  // Static Sticker Mount
+  // =========================================================
+  function mountChromeIcons() {
+    $('fabPencilIcon').innerHTML = getIconSvg('pencil');
+    $('dockIconTasks').innerHTML = getIconSvg('dockTasks');
+    $('dockIconHabits').innerHTML = getIconSvg('dockHabits');
+    $('dockIconCalendar').innerHTML = getIconSvg('dockCalendar');
+    $('dockIconStats').innerHTML = getIconSvg('dockStats');
+    $('dockIconFocus').innerHTML = getIconSvg('dockFocus');
+
+    const dayEl = $('dockCalDay');
+    if (dayEl) {
+      dayEl.textContent = String(new Date().getDate());
+    }
+  }
+
+  // =========================================================
+  // Render Coordinator
+  // =========================================================
+  function renderAll() {
+    // Update top filter pill text
+    if (activeNavTab === 'habits') {
+      $('filterPillLabel').textContent = 'Habits';
+    } else if (activeNavTab === 'calendar') {
+      $('filterPillLabel').textContent = 'Calendar';
+    } else if (activeNavTab === 'stats') {
+      $('filterPillLabel').textContent = 'Stats';
+    } else if (activeNavTab === 'focus') {
+      $('filterPillLabel').textContent = 'Focus';
+    } else if (activeCategoryFilter === 'all') {
+      $('filterPillLabel').textContent = 'All Tasks';
+    } else {
+      const cat = getCategory(activeCategoryFilter);
+      $('filterPillLabel').textContent = cat ? cat.name : 'All Tasks';
+    }
+
+    // Category strip visible on Tasks tab
+    $('categoryStrip').hidden = activeNavTab !== 'tasks';
+    renderCategoryStrip();
+
+    // Toggle visible main view
+    $('viewTasks').hidden = activeNavTab !== 'tasks';
+    $('viewHabits').hidden = activeNavTab !== 'habits';
+    $('viewCalendar').hidden = activeNavTab !== 'calendar';
+    $('viewStats').hidden = activeNavTab !== 'stats';
+    $('viewFocus').hidden = activeNavTab !== 'focus';
+
+    // Update bottom dock active state
+    document.querySelectorAll('.dock-item').forEach((btn) => {
+      const isActive = btn.dataset.navTab === activeNavTab;
+      btn.classList.toggle('is-active', isActive);
+      btn.setAttribute('aria-current', isActive ? 'page' : 'false');
+    });
+
+    // Show pencil FAB on tasks, habits & calendar views
+    $('openCreateTaskBtn').hidden = activeNavTab === 'stats' || activeNavTab === 'focus';
+
+    if (activeNavTab === 'tasks') renderTasksView();
+    else if (activeNavTab === 'habits') renderHabitsView();
+    else if (activeNavTab === 'calendar') renderCalendarView();
+    else if (activeNavTab === 'stats') renderStatsView();
+    else if (activeNavTab === 'focus') renderFocusView();
+  }
+
+  function renderCategoryStrip() {
+    const strip = $('categoryStrip');
+    strip.innerHTML = state.categories
+      .map((cat) => {
+        const count = state.tasks.filter((t) => !t.completed && t.categoryId === cat.id).length;
+        const isActive = activeCategoryFilter === cat.id;
+        return `
+          <button type="button" class="cat-bubble-btn theme-${esc(cat.theme)} ${isActive ? 'is-active' : ''}" data-cat-filter="${esc(cat.id)}" aria-label="${esc(cat.name)} (${count})" title="${esc(cat.name)}">
+            ${getIconSvg(cat.icon || ICON_BY_THEME[cat.theme] || 'clipboard')}
+            <span class="cat-count-badge">${count}</span>
+          </button>
+        `;
+      })
+      .join('');
+  }
+
+  // =========================================================
+  // View 1: Tasks (Today, Next 7 days, Later, Completed)
+  // =========================================================
+  function sectionHeadingHtml(label, count, opts = {}) {
+    const first = esc(label.slice(0, 1));
+    const rest = esc(label.slice(1));
+    const toggleAttr = opts.collapsible ? `data-action="toggle-completed-collapse"` : '';
+    return `
+      <button type="button" class="section-header-row" ${toggleAttr}>
+        <h2 class="section-title"><span class="first-letter">${first}</span>${rest}</h2>
+        <span class="section-count-pill">${count}</span>
+      </button>
+    `;
+  }
+
+  function checkMarkSvg() {
+    return `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 7"/></svg>`;
+  }
+
+  function doubleChevronSvg() {
+    return `<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10.5l5-4.5 5 4.5"/><path d="M5 14.5l5-4.5 5 4.5"/></svg>`;
+  }
+
+  function repeatSvg() {
+    return `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>`;
+  }
+
+  function renderTaskRow(task) {
+    const cat = getCategory(task.categoryId);
+    const theme = cat ? cat.theme : 'mint';
+    const iconName = cat ? (cat.icon || ICON_BY_THEME[theme]) : 'clipboard';
+    const dtLabel = formatDisplayDateTime(task.date, task.time);
+    const isCompleted = Boolean(task.completed);
+
+    const tagsHtml = Array.isArray(task.tags) && task.tags.length > 0
+      ? `<span class="task-tag-icons">${task.tags.map((tg) => esc(tg)).join('')}</span>`
+      : '';
+
+    const repeatHtml = task.repeat
+      ? `<span class="task-indicator-icon" title="Repeats daily">${repeatSvg()}</span>`
+      : '';
+
+    const noteHtml = task.notes
+      ? `<span class="task-indicator-icon" title="${esc(task.notes)}">🗒</span>`
+      : '';
+
+    const priorityHtml = !isCompleted && task.priority === 'high'
+      ? `<button type="button" class="priority-chevron-btn" data-action="toggle-priority" data-id="${esc(task.id)}" aria-label="High priority (tap to lower)">${doubleChevronSvg()}</button>`
+      : '';
+
+    const subtasks = Array.isArray(task.subtasks) ? task.subtasks : [];
+    const subtasksHtml = !isCompleted && subtasks.length > 0
+      ? `
+        <div class="inline-subtasks">
+          ${subtasks
+            .map((sub) => {
+              const subRem = sub.completed ? formatCountdown(getRemainingMs(sub.completedAt)) : '';
+              return `
+                <div class="subtask-row ${sub.completed ? 'is-done' : ''}">
+                  <span class="subtask-dash">–</span>
+                  <button type="button" class="subtask-checkbox ${sub.completed ? 'is-checked' : ''}" data-action="toggle-subtask" data-id="${esc(task.id)}" data-sub-id="${esc(sub.id)}" aria-label="Toggle subtask">
+                    ${checkMarkSvg()}
+                  </button>
+                  <span class="subtask-text">${esc(sub.title)}</span>
+                  ${sub.completed ? `<span class="subtask-expiry-tag" data-sub-expiry="${esc(sub.id)}">${subRem}</span>` : ''}
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `
+      : '';
+
+    let completedFooterHtml = '';
+    let drainBarHtml = '';
+    if (isCompleted) {
+      const rem = getRemainingMs(task.completedAt);
+      const pct = Math.max(0, Math.min(100, (rem / AUTO_DELETE_MS) * 100));
+      const isUrgent = rem <= URGENT_MS;
+      completedFooterHtml = `
+        <div class="completed-expiry-row">
+          <span class="expiry-pill ${isUrgent ? 'is-urgent' : ''}" data-expiry-pill="${esc(task.id)}">
+            <span data-expiry-text="${esc(task.id)}">Deletes in ${formatCountdown(rem)}</span>
+          </span>
+          <div class="completed-btns">
+            <button type="button" class="tiny-btn" data-action="restore" data-id="${esc(task.id)}">Restore</button>
+            <button type="button" class="tiny-btn is-delete" data-action="delete" data-id="${esc(task.id)}">Delete</button>
+          </div>
+        </div>
+      `;
+      drainBarHtml = `
+        <div class="drain-track">
+          <div class="drain-fill ${isUrgent ? 'is-urgent' : ''}" data-expiry-bar="${esc(task.id)}" style="width: ${pct.toFixed(2)}%"></div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="task-row" data-task-id="${esc(task.id)}">
+        <div class="check-col">
+          <button type="button" class="task-checkbox ${isCompleted ? 'is-checked' : ''}" data-action="${isCompleted ? 'restore' : 'complete'}" data-id="${esc(task.id)}" aria-label="${isCompleted ? 'Restore task' : 'Complete task'}">
+            ${checkMarkSvg()}
+          </button>
+        </div>
+        <article class="task-card theme-${esc(theme)} ${isCompleted ? 'is-completed' : ''}" data-action="edit" data-id="${esc(task.id)}">
+          <div class="task-card-top">
+            <div class="task-sticker-icon">${getIconSvg(iconName)}</div>
+            <div class="task-main-info">
+              <div class="task-title">${esc(task.title)}</div>
+              <div class="task-meta">
+                <span>${esc(cat ? cat.name : 'Default')}</span>
+                ${dtLabel ? `<span>${esc(dtLabel)}</span>` : ''}
+                ${tagsHtml}
+                ${repeatHtml}
+                ${noteHtml}
+              </div>
+            </div>
+            ${priorityHtml}
+          </div>
+          ${subtasksHtml}
+          ${completedFooterHtml}
+          ${drainBarHtml}
+        </article>
+      </div>
+    `;
+  }
+
+  function renderTasksView() {
+    const container = $('viewTasks');
+    const filtered = state.tasks.filter((t) =>
+      activeCategoryFilter === 'all' ? true : t.categoryId === activeCategoryFilter
+    );
+
+    if (filtered.length === 0) {
+      const catLabel = activeCategoryFilter === 'all' ? '' : ` in ${getCategory(activeCategoryFilter).name}`;
+      container.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-illustration">${getIconSvg('emptyNote')}</div>
+          <h2>No tasks yet${esc(catLabel)}</h2>
+          <p>Tap the pencil button to add your first task. Completed tasks automatically delete after 24 hours.</p>
+          <button type="button" class="empty-add-btn" id="emptyAddTaskBtn">+ Add Task</button>
+        </div>
+      `;
+      return;
+    }
+
+    const todayKey = toDateKey();
+    const next7Key = offsetDateKey(7);
+
+    const todayTasks = [];
+    const next7Tasks = [];
+    const laterTasks = [];
+    const completedTasks = [];
+
+    for (const task of filtered) {
+      if (task.completed) {
+        completedTasks.push(task);
+      } else if (!task.date) {
+        laterTasks.push(task);
+      } else if (task.date <= todayKey) {
+        todayTasks.push(task);
+      } else if (task.date <= next7Key) {
+        next7Tasks.push(task);
+      } else {
+        laterTasks.push(task);
+      }
+    }
+
+    const sortOngoing = (arr) =>
+      arr.sort((a, b) => {
+        if (a.priority !== b.priority) return a.priority === 'high' ? -1 : 1;
+        if ((a.date || '') !== (b.date || '')) return (a.date || '9999').localeCompare(b.date || '9999');
+        if ((a.time || '') !== (b.time || '')) return (a.time || '99:99').localeCompare(b.time || '99:99');
+        return (a.createdAt || 0) - (b.createdAt || 0);
+      });
+
+    sortOngoing(todayTasks);
+    sortOngoing(next7Tasks);
+    sortOngoing(laterTasks);
+    completedTasks.sort((a, b) => (a.completedAt || 0) - (b.completedAt || 0));
+
+    let html = '';
+
+    if (todayTasks.length > 0) {
+      html += `
+        <section class="task-section">
+          ${sectionHeadingHtml('Today', todayTasks.length)}
+          <div class="task-rows-stack">${todayTasks.map(renderTaskRow).join('')}</div>
+        </section>
+      `;
+    }
+
+    if (next7Tasks.length > 0) {
+      html += `
+        <section class="task-section">
+          ${sectionHeadingHtml('Next 7 days', next7Tasks.length)}
+          <div class="task-rows-stack">${next7Tasks.map(renderTaskRow).join('')}</div>
+        </section>
+      `;
+    }
+
+    if (laterTasks.length > 0) {
+      html += `
+        <section class="task-section">
+          ${sectionHeadingHtml('Later', laterTasks.length)}
+          <div class="task-rows-stack">${laterTasks.map(renderTaskRow).join('')}</div>
+        </section>
+      `;
+    }
+
+    if (completedTasks.length > 0) {
+      html += `
+        <section class="task-section">
+          ${sectionHeadingHtml('Completed', completedTasks.length, { collapsible: true })}
+          <div class="section-auto-note">🕒 Auto-deletes 24h after completion</div>
+          ${completedCollapsed ? '' : `<div class="task-rows-stack">${completedTasks.map(renderTaskRow).join('')}</div>`}
+        </section>
+      `;
+    }
+
+    container.innerHTML = html;
+  }
+
+  // =========================================================
+  // View 2: Habits (Weekly Activity Log + Streak Cards)
+  // =========================================================
+  function getMondayIndex(date = new Date()) {
+    return (date.getDay() + 6) % 7;
+  }
+
+  function renderHabitsView() {
+    const container = $('viewHabits');
+    const mondayIdx = getMondayIndex();
+    const todayKey = toDateKey();
+    const monthPrefix = todayKey.slice(0, 7);
+
+    const moodButtonsHtml = WEEK_DAY_LABELS.map((lbl, i) => {
+      const key = offsetDateKey(i - mondayIdx);
+      const mood = state.weeklyMoods[key] || 'moodEmpty';
+      const isToday = i === mondayIdx;
+      return `
+        <button type="button" class="mood-day-btn ${isToday ? 'is-today' : ''}" data-mood-date="${key}" aria-label="Log mood for ${lbl}">
+          <span class="mood-day-svg">${getIconSvg(mood)}</span>
+          <span class="mood-day-lbl">${lbl}</span>
+        </button>
+      `;
+    }).join('');
+
+    const weeklyBannerHtml = `
+      <section class="weekly-activity-card" aria-label="Weekly Activity Log">
+        <div class="weekly-activity-head">
+          <span class="weekly-activity-title">🌿 Weekly Activity Log</span>
+          <span class="weekly-activity-hint">Tap a day for mood</span>
+        </div>
+        <div class="weekly-mood-grid">${moodButtonsHtml}</div>
+      </section>
+    `;
+
+    if (state.habits.length === 0) {
+      container.innerHTML = `
+        ${weeklyBannerHtml}
+        <div class="empty-state" style="padding-top: 28px;">
+          <div class="empty-illustration">${getIconSvg('emptyNote')}</div>
+          <h2>No habits yet</h2>
+          <p>Tap the pencil button to start tracking a daily habit with weekly streaks and a monthly dot grid.</p>
+          <button type="button" class="empty-add-btn" id="emptyAddHabitBtn">+ Add Habit</button>
+        </div>
+      `;
+      return;
+    }
+
+    const last7Keys = new Set();
+    for (let i = 0; i < 7; i++) {
+      last7Keys.add(offsetDateKey(-i));
+    }
+
+    const habitCardsHtml = state.habits
+      .map((habit) => {
+        const cat = getCategory(habit.categoryId);
+        const theme = cat ? cat.theme : 'sage';
+        const iconName = cat ? (cat.icon || ICON_BY_THEME[theme]) : 'heart';
+        const history = Array.isArray(habit.history) ? habit.history : [];
+        const doneToday = history.includes(todayKey);
+        const weeklyTarget = Math.max(1, Math.min(7, Number(habit.weeklyTarget || 6)));
+        const doneLast7Count = new Set(history.filter((k) => last7Keys.has(k))).size;
+        const monthCount = new Set(history.filter((k) => k.startsWith(monthPrefix))).size;
+
+        const weekSlotsHtml = Array.from({ length: weeklyTarget }, (_, i) => {
+          const filled = i < doneLast7Count;
+          return `<span class="habit-week-slot ${filled ? 'is-done' : ''}">${filled ? '✓' : ''}</span>`;
+        }).join('');
+
+        const dotsHtml = Array.from({ length: 28 }, (_, i) => {
+          const k = offsetDateKey(-(27 - i));
+          return `<span class="habit-heat-dot ${history.includes(k) ? 'is-done' : ''}"></span>`;
+        }).join('');
+
+        return `
+          <div class="task-row" data-habit-id="${esc(habit.id)}">
+            <div class="check-col">
+              <button type="button" class="task-checkbox ${doneToday ? 'is-checked' : ''}" data-action="toggle-habit-today" data-id="${esc(habit.id)}" aria-label="Toggle ${esc(habit.title)} for today">
+                ${checkMarkSvg()}
+              </button>
+            </div>
+            <article class="task-card theme-${esc(theme)}" data-action="edit-habit" data-id="${esc(habit.id)}">
+              <div class="task-card-top">
+                <div class="task-sticker-icon">${getIconSvg(iconName)}</div>
+                <div class="task-main-info">
+                  <div class="task-title">${esc(habit.title)}</div>
+                  <div class="task-meta">
+                    <span>${esc(cat ? cat.name : 'Health')}</span>
+                    <span>${doneToday ? 'Checked today!' : 'Tap box for today'}</span>
+                  </div>
+                </div>
+              </div>
+              <div class="habit-footer-row">
+                <div class="habit-week-checks" title="Last 7 days">${weekSlotsHtml}</div>
+                <div class="habit-month-block">
+                  <div class="habit-month-label">monthly<br/><strong>${monthCount} ${monthCount === 1 ? 'day' : 'days'}</strong></div>
+                  <div class="habit-heatmap-grid" aria-label="28-day heatmap">${dotsHtml}</div>
+                </div>
+              </div>
+            </article>
+          </div>
+        `;
+      })
+      .join('');
+
+    container.innerHTML = `
+      ${weeklyBannerHtml}
+      <section class="task-section">
+        ${sectionHeadingHtml('Habits', state.habits.length)}
+        <div class="task-rows-stack">${habitCardsHtml}</div>
+      </section>
+    `;
+  }
+
+  function toggleHabitToday(habitId) {
+    const habit = state.habits.find((h) => h.id === habitId);
+    if (!habit) return;
+    if (!Array.isArray(habit.history)) habit.history = [];
+    const todayKey = toDateKey();
+    const idx = habit.history.indexOf(todayKey);
+    if (idx >= 0) {
+      habit.history.splice(idx, 1);
+    } else {
+      habit.history.push(todayKey);
+      if (!state.weeklyMoods[todayKey] || state.weeklyMoods[todayKey] === 'moodEmpty') {
+        state.weeklyMoods[todayKey] = 'moodHappy';
+      }
+      showToast(`Checked "${habit.title}" for today!`);
+    }
+    saveState();
+    renderHabitsView();
+  }
+
+  function renderHabitCategoryPicker() {
+    $('habitCategoryPicker').innerHTML = state.categories
+      .map((cat) => `
+        <button type="button" class="cat-pick-chip ${draftHabitCategoryId === cat.id ? 'is-active' : ''}" data-pick-habit-cat="${esc(cat.id)}">
+          <span class="cat-pick-dot theme-${esc(cat.theme)}"></span>
+          <span>${esc(cat.name)}</span>
+        </button>
+      `)
+      .join('');
+  }
+
+  function syncHabitGoalLabel() {
+    $('habitGoalLabel').textContent = `${draftHabitGoal} ${draftHabitGoal === 1 ? 'day' : 'days'} / week`;
+  }
+
+  function openCreateHabitSheet() {
+    $('habitSheetTitle').textContent = 'New Habit';
+    $('editingHabitId').value = '';
+    $('habitTitleInput').value = '';
+    $('deleteHabitInSheetBtn').hidden = true;
+    $('saveHabitBtn').textContent = 'Add Habit';
+    const healthCat = state.categories.find((c) => c.theme === 'sage') || state.categories[0];
+    draftHabitCategoryId = healthCat.id;
+    draftHabitGoal = 6;
+    renderHabitCategoryPicker();
+    syncHabitGoalLabel();
+    openSheet('habitSheet');
+    setTimeout(() => $('habitTitleInput').focus(), 200);
+  }
+
+  function openEditHabitSheet(habitId) {
+    const habit = state.habits.find((h) => h.id === habitId);
+    if (!habit) return;
+    $('habitSheetTitle').textContent = 'Edit Habit';
+    $('editingHabitId').value = habit.id;
+    $('habitTitleInput').value = habit.title;
+    $('deleteHabitInSheetBtn').hidden = false;
+    $('saveHabitBtn').textContent = 'Save Habit';
+    draftHabitCategoryId = habit.categoryId || state.categories[0].id;
+    draftHabitGoal = Math.max(1, Math.min(7, Number(habit.weeklyTarget || 6)));
+    renderHabitCategoryPicker();
+    syncHabitGoalLabel();
+    openSheet('habitSheet');
+  }
+
+  function handleSaveHabit(e) {
+    e.preventDefault();
+    const title = $('habitTitleInput').value.trim();
+    if (!title) return;
+    const editingId = $('editingHabitId').value;
+    if (editingId) {
+      const habit = state.habits.find((h) => h.id === editingId);
+      if (habit) {
+        habit.title = title;
+        habit.categoryId = draftHabitCategoryId;
+        habit.weeklyTarget = draftHabitGoal;
+        showToast('Habit updated');
+      }
+    } else {
+      state.habits.push({
+        id: uid('h'),
+        title,
+        categoryId: draftHabitCategoryId,
+        weeklyTarget: draftHabitGoal,
+        history: [],
+        createdAt: Date.now()
+      });
+      showToast('Habit added');
+    }
+    saveState();
+    closeAllSheets();
+    renderAll();
+  }
+
+  function deleteHabit(habitId) {
+    state.habits = state.habits.filter((h) => h.id !== habitId);
+    saveState();
+    showToast('Habit deleted');
+    renderAll();
+  }
+
+  // =========================================================
+  // View 2: Calendar
+  // =========================================================
+  function renderCalendarView() {
+    const container = $('viewCalendar');
+    const todayKey = toDateKey();
+    const firstDay = new Date(calViewYear, calViewMonth, 1);
+    const startOffset = firstDay.getDay(); // 0=Sun
+    const daysInMonth = new Date(calViewYear, calViewMonth + 1, 0).getDate();
+    const prevMonthDays = new Date(calViewYear, calViewMonth, 0).getDate();
+
+    const taskDates = new Set(state.tasks.filter((t) => !t.completed && t.date).map((t) => t.date));
+    const cells = [];
+
+    for (let i = 0; i < 42; i++) {
+      let y = calViewYear;
+      let m = calViewMonth;
+      let d;
+      let other = false;
+      if (i < startOffset) {
+        d = prevMonthDays - startOffset + 1 + i;
+        m -= 1;
+        other = true;
+      } else if (i >= startOffset + daysInMonth) {
+        d = i - (startOffset + daysInMonth) + 1;
+        m += 1;
+        other = true;
+      } else {
+        d = i - startOffset + 1;
+      }
+      const key = toDateKey(new Date(y, m, d));
+      const isToday = key === todayKey;
+      const isSel = key === calSelectedDate;
+      const hasDot = taskDates.has(key);
+      cells.push(`
+        <button type="button" class="cal-day-btn ${other ? 'is-other-month' : ''} ${isToday ? 'is-today' : ''} ${isSel ? 'is-selected' : ''}" data-cal-date="${key}">
+          <span>${d}</span>
+          ${hasDot ? '<span class="cal-dot"></span>' : ''}
+        </button>
+      `);
+    }
+
+    const dayTasks = state.tasks.filter((t) => t.date === calSelectedDate && !t.completed);
+    const dayLabel = formatDisplayDateTime(calSelectedDate, '') || calSelectedDate;
+
+    container.innerHTML = `
+      <div class="cal-card">
+        <div class="cal-header">
+          <button type="button" class="cal-nav-btn" id="calPrevBtn" aria-label="Previous month">‹</button>
+          <span class="cal-month-label">${MONTH_FULL[calViewMonth]} ${calViewYear}</span>
+          <button type="button" class="cal-nav-btn" id="calNextBtn" aria-label="Next month">›</button>
+        </div>
+        <div class="cal-weekdays">
+          <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
+        </div>
+        <div class="cal-grid">${cells.join('')}</div>
+      </div>
+
+      <section class="task-section">
+        ${sectionHeadingHtml(dayLabel, dayTasks.length)}
+        ${dayTasks.length > 0
+          ? `<div class="task-rows-stack">${dayTasks.map(renderTaskRow).join('')}</div>`
+          : `<div class="panel-card"><div class="expiring-empty">No tasks scheduled for ${esc(dayLabel)}. Tap the pencil to add one.</div></div>`}
+      </section>
+    `;
+  }
+
+  // =========================================================
+  // View 3: Stats & 24h Auto-Delete Log
+  // =========================================================
+  function renderStatsView() {
+    const container = $('viewStats');
+    const ongoing = state.tasks.filter((t) => !t.completed).length;
+    const completedWaiting = state.tasks
+      .filter((t) => t.completed)
+      .sort((a, b) => (a.completedAt || 0) - (b.completedAt || 0));
+    const autoDeleted = state.stats.totalAutoDeleted || 0;
+    const maxCat = Math.max(1, ...state.categories.map((c) => state.tasks.filter((t) => !t.completed && t.categoryId === c.id).length));
+
+    const catBars = state.categories
+      .map((cat) => {
+        const cnt = state.tasks.filter((t) => !t.completed && t.categoryId === cat.id).length;
+        const width = Math.round((cnt / maxCat) * 100);
+        return `
+          <div class="cat-bar-row">
+            <span class="cat-bar-name">${esc(cat.name)}</span>
+            <div class="cat-bar-track"><div class="cat-bar-fill theme-${esc(cat.theme)}" style="width: ${width}%"></div></div>
+            <span class="cat-bar-num">${cnt}</span>
+          </div>
+        `;
+      })
+      .join('');
+
+    const expiringRows = completedWaiting.length
+      ? completedWaiting
+          .map((t) => {
+            const rem = getRemainingMs(t.completedAt);
+            const urgent = rem <= URGENT_MS;
+            return `
+              <div class="expiring-row">
+                <span>${esc(t.title)}</span>
+                <span class="expiry-pill ${urgent ? 'is-urgent' : ''}" data-stats-expiry="${esc(t.id)}">${formatCountdown(rem)}</span>
+              </div>
+            `;
+          })
+          .join('')
+      : `<div class="expiring-empty">No completed tasks waiting to expire right now.</div>`;
+
+    container.innerHTML = `
+      <div class="stats-cards-grid">
+        <div class="stat-box is-mint"><strong>${ongoing}</strong><span>Ongoing</span></div>
+        <div class="stat-box is-peach"><strong>${completedWaiting.length}</strong><span>In 24h Bin</span></div>
+        <div class="stat-box is-rose"><strong>${autoDeleted}</strong><span>Auto-Deleted</span></div>
+      </div>
+
+      <div class="panel-card">
+        <h3>Ongoing by Category</h3>
+        ${catBars}
+      </div>
+
+      <div class="panel-card">
+        <h3>24h Auto-Delete Queue</h3>
+        ${expiringRows}
+      </div>
+
+      <div class="cleanup-info-card">
+        <strong>How 24h Auto-Delete Works</strong>
+        <p>Completed tasks and completed subtasks are stamped with the exact time you finish them. After 24 hours, they are automatically removed from this device.</p>
+      </div>
+    `;
+  }
+
+  // =========================================================
+  // View 4: Focus Timer
+  // =========================================================
+  function renderFocusView() {
+    const container = $('viewFocus');
+    const mm = String(Math.floor(timerRemainingSec / 60)).padStart(2, '0');
+    const ss = String(timerRemainingSec % 60).padStart(2, '0');
+    const ratio = timerTotalSec > 0 ? timerRemainingSec / timerTotalSec : 0;
+    const offset = TIMER_CIRCUMFERENCE * (1 - ratio);
+    const activeMin = Math.round(timerTotalSec / 60);
+
+    container.innerHTML = `
+      <div class="focus-wrap">
+        <div class="timer-ring-box">
+          <svg class="timer-svg" viewBox="0 0 200 200">
+            <circle cx="100" cy="100" r="82" class="timer-track"></circle>
+            <circle cx="100" cy="100" r="82" class="timer-progress" id="timerProgressCircle" style="stroke-dashoffset: ${offset}"></circle>
+          </svg>
+          <div class="timer-center">
+            <div class="timer-sticker">${getIconSvg('dockFocus')}</div>
+            <div class="timer-readout" id="timerReadout">${mm}:${ss}</div>
+          </div>
+        </div>
+
+        <div class="preset-row">
+          ${[5, 15, 25, 45]
+            .map((m) => `<button type="button" class="preset-chip ${activeMin === m ? 'is-active' : ''}" data-timer-min="${m}">${m} min</button>`)
+            .join('')}
+        </div>
+
+        <div class="focus-actions">
+          <button type="button" class="soft-pill-btn" id="timerResetBtn">Reset</button>
+          <button type="button" class="primary-pill-btn" id="timerToggleBtn">${timerRunning ? 'Pause' : timerRemainingSec < timerTotalSec ? 'Resume' : 'Start Focus'}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function updateFocusTimerDom() {
+    const readout = $('timerReadout');
+    const circle = $('timerProgressCircle');
+    const toggle = $('timerToggleBtn');
+    if (!readout || !circle) return;
+    const mm = String(Math.floor(timerRemainingSec / 60)).padStart(2, '0');
+    const ss = String(timerRemainingSec % 60).padStart(2, '0');
+    readout.textContent = `${mm}:${ss}`;
+    const ratio = timerTotalSec > 0 ? timerRemainingSec / timerTotalSec : 0;
+    circle.style.strokeDashoffset = String(TIMER_CIRCUMFERENCE * (1 - ratio));
+    if (toggle) {
+      toggle.textContent = timerRunning ? 'Pause' : timerRemainingSec < timerTotalSec ? 'Resume' : 'Start Focus';
+    }
+  }
+
+  function stopFocusTimer() {
+    clearInterval(timerIntervalId);
+    timerIntervalId = null;
+    timerRunning = false;
+    updateFocusTimerDom();
+  }
+
+  function toggleFocusTimer() {
+    if (timerRunning) {
+      stopFocusTimer();
+      return;
+    }
+    if (timerRemainingSec <= 0) timerRemainingSec = timerTotalSec;
+    timerRunning = true;
+    updateFocusTimerDom();
+    timerIntervalId = setInterval(() => {
+      timerRemainingSec = Math.max(0, timerRemainingSec - 1);
+      updateFocusTimerDom();
+      if (timerRemainingSec === 0) {
+        stopFocusTimer();
+        showToast('Focus session complete!');
+      }
+    }, 1000);
+  }
+
+  // =========================================================
+  // Live 24h Countdown Ticker
+  // =========================================================
+  function tickCountdowns() {
+    const now = Date.now();
+    if (purgeExpiredTasks(now, false)) {
+      renderAll();
+      return;
+    }
+
+    document.querySelectorAll('[data-expiry-text]').forEach((el) => {
+      const id = el.getAttribute('data-expiry-text');
+      const task = state.tasks.find((t) => t.id === id);
+      if (!task || !task.completed) return;
+      const rem = getRemainingMs(task.completedAt, now);
+      el.textContent = `Deletes in ${formatCountdown(rem)}`;
+      const pill = el.closest('.expiry-pill');
+      if (pill) pill.classList.toggle('is-urgent', rem <= URGENT_MS);
+    });
+
+    document.querySelectorAll('[data-expiry-bar]').forEach((bar) => {
+      const id = bar.getAttribute('data-expiry-bar');
+      const task = state.tasks.find((t) => t.id === id);
+      if (!task || !task.completed) return;
+      const rem = getRemainingMs(task.completedAt, now);
+      bar.style.width = `${Math.max(0, Math.min(100, (rem / AUTO_DELETE_MS) * 100)).toFixed(2)}%`;
+      bar.classList.toggle('is-urgent', rem <= URGENT_MS);
+    });
+
+    document.querySelectorAll('[data-sub-expiry]').forEach((el) => {
+      const subId = el.getAttribute('data-sub-expiry');
+      for (const task of state.tasks) {
+        const sub = (task.subtasks || []).find((s) => s.id === subId);
+        if (sub && sub.completed) {
+          el.textContent = formatCountdown(getRemainingMs(sub.completedAt, now));
+          break;
+        }
+      }
+    });
+
+    document.querySelectorAll('[data-stats-expiry]').forEach((el) => {
+      const id = el.getAttribute('data-stats-expiry');
+      const task = state.tasks.find((t) => t.id === id);
+      if (task && task.completed) {
+        const rem = getRemainingMs(task.completedAt, now);
+        el.textContent = formatCountdown(rem);
+        el.classList.toggle('is-urgent', rem <= URGENT_MS);
+      }
+    });
+  }
+
+  // =========================================================
+  // Task Actions
+  // =========================================================
+  function completeTask(id) {
+    const task = state.tasks.find((t) => t.id === id);
+    if (!task) return;
+    task.completed = true;
+    task.completedAt = Date.now();
+    state.stats.totalCompletedEver = (state.stats.totalCompletedEver || 0) + 1;
+    saveState();
+    showToast('Completed! Auto-deletes in 24h');
+    renderAll();
+  }
+
+  function restoreTask(id) {
+    const task = state.tasks.find((t) => t.id === id);
+    if (!task) return;
+    task.completed = false;
+    task.completedAt = null;
+    saveState();
+    showToast('Restored task');
+    renderAll();
+  }
+
+  function deleteTaskNow(id) {
+    const row = document.querySelector(`[data-task-id="${id}"]`);
+    const finish = () => {
+      state.tasks = state.tasks.filter((t) => t.id !== id);
+      saveState();
+      showToast('Task deleted');
+      renderAll();
+    };
+    if (row) {
+      row.classList.add('is-removing');
+      setTimeout(finish, 220);
+    } else {
+      finish();
+    }
+  }
+
+  function togglePriority(id) {
+    const task = state.tasks.find((t) => t.id === id);
+    if (!task) return;
+    task.priority = task.priority === 'high' ? 'normal' : 'high';
+    saveState();
+    renderAll();
+  }
+
+  function toggleSubtask(taskId, subId) {
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (!task || !Array.isArray(task.subtasks)) return;
+    const sub = task.subtasks.find((s) => s.id === subId);
+    if (!sub) return;
+    sub.completed = !sub.completed;
+    sub.completedAt = sub.completed ? Date.now() : null;
+    if (sub.completed) {
+      showToast('Subtask done! Auto-deletes in 24h');
+    }
+    saveState();
+    renderAll();
+  }
+
+  // =========================================================
+  // Bottom Sheets
+  // =========================================================
+  function openSheet(id) {
+    closeAllSheets();
+    const el = $(id);
+    if (!el) return;
+    activeSheetId = id;
+    $('sheetBackdrop').hidden = false;
+    el.hidden = false;
+  }
+
+  function closeAllSheets() {
+    document.querySelectorAll('.bottom-sheet').forEach((s) => {
+      s.hidden = true;
+    });
+    $('sheetBackdrop').hidden = true;
+    activeSheetId = null;
+  }
+
+  function renderTaskCategoryPicker() {
+    $('taskCategoryPicker').innerHTML = state.categories
+      .map((cat) => `
+        <button type="button" class="cat-pick-chip ${draftCategoryId === cat.id ? 'is-active' : ''}" data-pick-cat="${esc(cat.id)}">
+          <span class="cat-pick-dot theme-${esc(cat.theme)}"></span>
+          <span>${esc(cat.name)}</span>
+        </button>
+      `)
+      .join('');
+  }
+
+  function renderTagPicker() {
+    $('taskTagPicker').innerHTML = TAG_OPTIONS.map((tag) => `
+      <button type="button" class="tag-pick-btn ${draftTags.includes(tag) ? 'is-active' : ''}" data-pick-tag="${tag}">${tag}</button>
+    `).join('');
+  }
+
+  function renderSubtaskDrafts() {
+    $('subtaskDraftList').innerHTML = draftSubtasks
+      .map((sub, i) => `
+        <div class="subtask-draft-row">
+          <span>${sub.completed ? '☑' : '☐'} ${esc(sub.title)}</span>
+          <button type="button" data-rm-sub="${i}" aria-label="Remove subtask">✕</button>
+        </div>
+      `)
+      .join('');
+  }
+
+  function syncPriorityAndRepeat() {
+    document.querySelectorAll('#taskPriorityPicker .priority-chip').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.priority === draftPriority);
+    });
+    $('taskRepeatToggle').classList.toggle('is-active', draftRepeat);
+    $('taskRepeatToggle').setAttribute('aria-pressed', String(draftRepeat));
+    $('taskRepeatLabel').textContent = draftRepeat ? 'Repeats' : 'Once';
+  }
+
+  function openCreateTaskSheet(prefillDate) {
+    $('taskSheetTitle').textContent = 'New Task';
+    $('editingTaskId').value = '';
+    $('taskTitleInput').value = '';
+    $('taskDateInput').value = prefillDate || toDateKey();
+    $('taskTimeInput').value = '';
+    $('taskNotesInput').value = '';
+    $('subtaskDraftInput').value = '';
+    $('deleteTaskInSheetBtn').hidden = true;
+    $('saveTaskBtn').textContent = 'Add Task';
+
+    draftCategoryId = activeCategoryFilter !== 'all' ? activeCategoryFilter : state.categories[0].id;
+    draftPriority = 'normal';
+    draftRepeat = false;
+    draftTags = [];
+    draftSubtasks = [];
+
+    renderTaskCategoryPicker();
+    renderTagPicker();
+    renderSubtaskDrafts();
+    syncPriorityAndRepeat();
+    openSheet('taskSheet');
+    setTimeout(() => $('taskTitleInput').focus(), 200);
+  }
+
+  function openEditTaskSheet(taskId) {
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (!task) return;
+    $('taskSheetTitle').textContent = 'Edit Task';
+    $('editingTaskId').value = task.id;
+    $('taskTitleInput').value = task.title;
+    $('taskDateInput').value = task.date || '';
+    $('taskTimeInput').value = task.time || '';
+    $('taskNotesInput').value = task.notes || '';
+    $('subtaskDraftInput').value = '';
+    $('deleteTaskInSheetBtn').hidden = false;
+    $('saveTaskBtn').textContent = 'Save Changes';
+
+    draftCategoryId = task.categoryId || state.categories[0].id;
+    draftPriority = task.priority || 'normal';
+    draftRepeat = Boolean(task.repeat);
+    draftTags = Array.isArray(task.tags) ? [...task.tags] : [];
+    draftSubtasks = Array.isArray(task.subtasks) ? task.subtasks.map((s) => ({ ...s })) : [];
+
+    renderTaskCategoryPicker();
+    renderTagPicker();
+    renderSubtaskDrafts();
+    syncPriorityAndRepeat();
+    openSheet('taskSheet');
+  }
+
+  function handleSaveTask(e) {
+    e.preventDefault();
+    const title = $('taskTitleInput').value.trim();
+    if (!title) return;
+
+    const pendingSub = $('subtaskDraftInput').value.trim();
+    if (pendingSub) {
+      draftSubtasks.push({ id: uid('st'), title: pendingSub, completed: false, completedAt: null });
+    }
+
+    const editingId = $('editingTaskId').value;
+    if (editingId) {
+      const task = state.tasks.find((t) => t.id === editingId);
+      if (task) {
+        task.title = title;
+        task.categoryId = draftCategoryId;
+        task.date = $('taskDateInput').value || '';
+        task.time = $('taskTimeInput').value || '';
+        task.notes = $('taskNotesInput').value.trim();
+        task.priority = draftPriority;
+        task.repeat = draftRepeat;
+        task.tags = draftTags;
+        task.subtasks = draftSubtasks;
+        showToast('Task updated');
+      }
+    } else {
+      state.tasks.push({
+        id: uid('t'),
+        title,
+        categoryId: draftCategoryId,
+        date: $('taskDateInput').value || '',
+        time: $('taskTimeInput').value || '',
+        notes: $('taskNotesInput').value.trim(),
+        priority: draftPriority,
+        repeat: draftRepeat,
+        tags: draftTags,
+        subtasks: draftSubtasks,
+        completed: false,
+        completedAt: null,
+        createdAt: Date.now()
+      });
+      showToast('Task added');
+    }
+
+    saveState();
+    closeAllSheets();
+    renderAll();
+  }
+
+  function renderFilterSheet() {
+    const totalOngoing = state.tasks.filter((t) => !t.completed).length;
+    const rows = [
+      `<button type="button" class="filter-option-row ${activeCategoryFilter === 'all' ? 'is-active' : ''}" data-sheet-filter="all">
+        <span>All Tasks</span><span>${totalOngoing}</span>
+      </button>`,
+      ...state.categories.map((cat) => {
+        const count = state.tasks.filter((t) => !t.completed && t.categoryId === cat.id).length;
+        return `
+          <button type="button" class="filter-option-row ${activeCategoryFilter === cat.id ? 'is-active' : ''}" data-sheet-filter="${esc(cat.id)}">
+            <span style="display:inline-flex;align-items:center;gap:8px;">
+              <span class="cat-pick-dot theme-${esc(cat.theme)}"></span>
+              ${esc(cat.name)}
+            </span>
+            <span>${count}</span>
+          </button>
+        `;
+      })
+    ];
+    $('filterSheetBody').innerHTML = rows.join('');
+  }
+
+  function renderMenuSheet() {
+    $('manageCatsList').innerHTML = state.categories
+      .map((cat) => {
+        const canDelete = state.categories.length > 1;
+        return `
+          <div class="manage-cat-row">
+            <div class="manage-cat-left">
+              <span class="cat-pick-dot theme-${esc(cat.theme)}"></span>
+              <span>${esc(cat.name)}</span>
+            </div>
+            ${canDelete ? `<button type="button" class="tiny-btn is-delete" data-del-cat="${esc(cat.id)}">Remove</button>` : ''}
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  // =========================================================
+  // Event Delegation
+  // =========================================================
+  function bindEvents() {
+    // Top bar
+    $('filterDropdownBtn').addEventListener('click', () => {
+      renderFilterSheet();
+      openSheet('filterSheet');
+    });
+    $('openMenuBtn').addEventListener('click', () => {
+      renderMenuSheet();
+      openSheet('menuSheet');
+    });
+
+    // Category bubble strip
+    $('categoryStrip').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-cat-filter]');
+      if (!btn) return;
+      const cid = btn.dataset.catFilter;
+      activeCategoryFilter = activeCategoryFilter === cid ? 'all' : cid;
+      renderAll();
+    });
+
+    // Floating pencil button
+    $('openCreateTaskBtn').addEventListener('click', () => {
+      if (activeNavTab === 'habits') {
+        openCreateHabitSheet();
+      } else {
+        openCreateTaskSheet(activeNavTab === 'calendar' ? calSelectedDate : toDateKey());
+      }
+    });
+
+    // Bottom dock navigation
+    document.querySelectorAll('.dock-item').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeNavTab = btn.dataset.navTab;
+        renderAll();
+      });
+    });
+
+    // Shared delegated handler for task rows across Tasks & Calendar views
+    const onMainClick = (e) => {
+      if (e.target.closest('#emptyAddTaskBtn')) {
+        openCreateTaskSheet(toDateKey());
+        return;
+      }
+      if (e.target.closest('#emptyAddHabitBtn')) {
+        openCreateHabitSheet();
+        return;
+      }
+
+      // Weekly mood badge tap on Habits page
+      const moodBtn = e.target.closest('[data-mood-date]');
+      if (moodBtn) {
+        const key = moodBtn.dataset.moodDate;
+        const curr = state.weeklyMoods[key] || 'moodEmpty';
+        const nextIdx = (MOOD_CYCLE.indexOf(curr) + 1) % MOOD_CYCLE.length;
+        state.weeklyMoods[key] = MOOD_CYCLE[nextIdx];
+        saveState();
+        renderHabitsView();
+        return;
+      }
+
+      // Calendar controls
+      if (e.target.closest('#calPrevBtn')) {
+        calViewMonth -= 1;
+        if (calViewMonth < 0) {
+          calViewMonth = 11;
+          calViewYear -= 1;
+        }
+        renderCalendarView();
+        return;
+      }
+      if (e.target.closest('#calNextBtn')) {
+        calViewMonth += 1;
+        if (calViewMonth > 11) {
+          calViewMonth = 0;
+          calViewYear += 1;
+        }
+        renderCalendarView();
+        return;
+      }
+      const calDay = e.target.closest('[data-cal-date]');
+      if (calDay) {
+        calSelectedDate = calDay.dataset.calDate;
+        renderCalendarView();
+        return;
+      }
+
+      // Focus timer controls
+      const preset = e.target.closest('[data-timer-min]');
+      if (preset) {
+        stopFocusTimer();
+        timerTotalSec = Number(preset.dataset.timerMin) * 60;
+        timerRemainingSec = timerTotalSec;
+        renderFocusView();
+        return;
+      }
+      if (e.target.closest('#timerToggleBtn')) {
+        toggleFocusTimer();
+        return;
+      }
+      if (e.target.closest('#timerResetBtn')) {
+        stopFocusTimer();
+        timerRemainingSec = timerTotalSec;
+        updateFocusTimerDom();
+        return;
+      }
+
+      // Task actions
+      const actionEl = e.target.closest('[data-action]');
+      if (!actionEl) return;
+      const action = actionEl.dataset.action;
+      const id = actionEl.dataset.id;
+
+      if (action === 'toggle-completed-collapse') {
+        completedCollapsed = !completedCollapsed;
+        renderTasksView();
+      } else if (action === 'complete') {
+        e.stopPropagation();
+        completeTask(id);
+      } else if (action === 'restore') {
+        e.stopPropagation();
+        restoreTask(id);
+      } else if (action === 'delete') {
+        e.stopPropagation();
+        deleteTaskNow(id);
+      } else if (action === 'toggle-priority') {
+        e.stopPropagation();
+        togglePriority(id);
+      } else if (action === 'toggle-subtask') {
+        e.stopPropagation();
+        toggleSubtask(id, actionEl.dataset.subId);
+      } else if (action === 'toggle-habit-today') {
+        e.stopPropagation();
+        toggleHabitToday(id);
+      } else if (action === 'edit-habit') {
+        openEditHabitSheet(id);
+      } else if (action === 'edit') {
+        openEditTaskSheet(id);
+      }
+    };
+    $('mainScroll').addEventListener('click', onMainClick);
+
+    // Close sheets
+    $('sheetBackdrop').addEventListener('click', closeAllSheets);
+    document.querySelectorAll('[data-close-sheet]').forEach((btn) => {
+      btn.addEventListener('click', closeAllSheets);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && activeSheetId) closeAllSheets();
+    });
+
+    // Task form controls
+    $('taskCategoryPicker').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pick-cat]');
+      if (!btn) return;
+      draftCategoryId = btn.dataset.pickCat;
+      renderTaskCategoryPicker();
+    });
+
+    $('taskPriorityPicker').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-priority]');
+      if (!btn) return;
+      draftPriority = btn.dataset.priority;
+      syncPriorityAndRepeat();
+    });
+
+    $('taskRepeatToggle').addEventListener('click', () => {
+      draftRepeat = !draftRepeat;
+      syncPriorityAndRepeat();
+    });
+
+    $('taskTagPicker').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pick-tag]');
+      if (!btn) return;
+      const tag = btn.dataset.pickTag;
+      if (draftTags.includes(tag)) {
+        draftTags = draftTags.filter((t) => t !== tag);
+      } else {
+        draftTags.push(tag);
+      }
+      renderTagPicker();
+    });
+
+    $('addSubtaskDraftBtn').addEventListener('click', () => {
+      const val = $('subtaskDraftInput').value.trim();
+      if (!val) return;
+      draftSubtasks.push({ id: uid('st'), title: val, completed: false, completedAt: null });
+      $('subtaskDraftInput').value = '';
+      renderSubtaskDrafts();
+    });
+
+    $('subtaskDraftInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        $('addSubtaskDraftBtn').click();
+      }
+    });
+
+    $('subtaskDraftList').addEventListener('click', (e) => {
+      const rm = e.target.closest('[data-rm-sub]');
+      if (!rm) return;
+      draftSubtasks.splice(Number(rm.dataset.rmSub), 1);
+      renderSubtaskDrafts();
+    });
+
+    $('taskForm').addEventListener('submit', handleSaveTask);
+
+    $('deleteTaskInSheetBtn').addEventListener('click', () => {
+      const id = $('editingTaskId').value;
+      if (id) {
+        closeAllSheets();
+        deleteTaskNow(id);
+      }
+    });
+
+    // Habit sheet controls
+    $('habitCategoryPicker').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pick-habit-cat]');
+      if (!btn) return;
+      draftHabitCategoryId = btn.dataset.pickHabitCat;
+      renderHabitCategoryPicker();
+    });
+    $('habitGoalMinus').addEventListener('click', () => {
+      draftHabitGoal = Math.max(1, draftHabitGoal - 1);
+      syncHabitGoalLabel();
+    });
+    $('habitGoalPlus').addEventListener('click', () => {
+      draftHabitGoal = Math.min(7, draftHabitGoal + 1);
+      syncHabitGoalLabel();
+    });
+    $('habitForm').addEventListener('submit', handleSaveHabit);
+    $('deleteHabitInSheetBtn').addEventListener('click', () => {
+      const id = $('editingHabitId').value;
+      if (id) {
+        closeAllSheets();
+        deleteHabit(id);
+      }
+    });
+
+    // Filter sheet click
+    $('filterSheetBody').addEventListener('click', (e) => {
+      const row = e.target.closest('[data-sheet-filter]');
+      if (!row) return;
+      activeCategoryFilter = row.dataset.sheetFilter;
+      activeNavTab = 'tasks';
+      closeAllSheets();
+      renderAll();
+    });
+
+    // Menu sheet controls
+    $('manageCatsList').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-del-cat]');
+      if (!btn) return;
+      const cid = btn.dataset.delCat;
+      if (state.categories.length <= 1) return;
+      const fallbackId = state.categories.find((c) => c.id !== cid).id;
+      state.tasks.forEach((t) => {
+        if (t.categoryId === cid) t.categoryId = fallbackId;
+      });
+      state.habits.forEach((h) => {
+        if (h.categoryId === cid) h.categoryId = fallbackId;
+      });
+      state.categories = state.categories.filter((c) => c.id !== cid);
+      if (activeCategoryFilter === cid) activeCategoryFilter = 'all';
+      saveState();
+      renderMenuSheet();
+      renderAll();
+      showToast('Category removed');
+    });
+
+    $('newCatColorRow').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-cat-theme]');
+      if (!btn) return;
+      newCatTheme = btn.dataset.catTheme;
+      document.querySelectorAll('#newCatColorRow .swatch-btn').forEach((s) => {
+        s.classList.toggle('is-active', s.dataset.catTheme === newCatTheme);
+      });
+    });
+
+    $('newCatForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = $('newCatNameInput').value.trim();
+      if (!name) return;
+      state.categories.push({
+        id: uid('cat'),
+        name,
+        theme: newCatTheme,
+        icon: ICON_BY_THEME[newCatTheme] || 'clipboard'
+      });
+      $('newCatNameInput').value = '';
+      saveState();
+      renderMenuSheet();
+      renderAll();
+      showToast(`Added "${name}"`);
+    });
+
+    $('clearCompletedNowBtn').addEventListener('click', () => {
+      const count = state.tasks.filter((t) => t.completed).length;
+      if (count === 0) {
+        showToast('No completed tasks to delete');
+        return;
+      }
+      state.tasks = state.tasks.filter((t) => !t.completed);
+      saveState();
+      closeAllSheets();
+      renderAll();
+      showToast(`Deleted ${count} completed ${count === 1 ? 'task' : 'tasks'}`);
+    });
+
+    // Re-check 24h auto-delete whenever returning to the app
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && purgeExpiredTasks(Date.now(), false)) {
+        renderAll();
+      }
+    });
+    window.addEventListener('focus', () => {
+      if (purgeExpiredTasks(Date.now(), false)) {
+        renderAll();
+      }
+    });
+  }
+
+  function init() {
+    purgeExpiredTasks(Date.now(), true);
+    mountChromeIcons();
+    bindEvents();
+    renderAll();
+
+    setInterval(tickCountdowns, 1000);
+    setInterval(() => {
+      if (purgeExpiredTasks(Date.now(), false)) renderAll();
+    }, 10000);
+
+    window.__cozyTasks = {
+      AUTO_DELETE_MS,
+      purgeExpiredTasks,
+      getState: () => state
+    };
+  }
+
+  init();
+})();
