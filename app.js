@@ -10,6 +10,19 @@
   const URGENT_MS = 60 * 60 * 1000; // Last 1 hour
   const TIMER_CIRCUMFERENCE = 2 * Math.PI * 82;
 
+  // Remember — personal notebook (separate storage, never touches To-Do data)
+  const REMEMBER_KEY = 'cozy_remember_v1';
+  const TODO_BACKUP_KEY = 'cozy_tasks_v2_backup';
+  const MAX_NOTE_VERSIONS = 50;
+
+  const NOTE_CATEGORIES = [
+    { id: 'cat_notes', name: 'Notes', theme: 'mint', icon: 'clipboard' },
+    { id: 'cat_ideas', name: 'Ideas', theme: 'peach', icon: 'burger' },
+    { id: 'cat_journal', name: 'Journal', theme: 'rose', icon: 'pet' },
+    { id: 'cat_work', name: 'Work', theme: 'lilac', icon: 'backpack' },
+    { id: 'cat_life', name: 'Life', theme: 'sage', icon: 'heart' }
+  ];
+
   const TAG_OPTIONS = ['🥦', '🍪', '🦷', '📚', '🏠', '💪', '⭐', '☕', '🎵', '💊'];
   const DEFAULT_CATEGORIES = [
     { id: 'cat_default', name: 'Default', theme: 'mint', icon: 'clipboard' },
@@ -67,6 +80,34 @@
 
   // Persistent state — starts completely empty (NO sample tasks!)
   let state = loadState();
+
+  // App mode: 'home' | 'todo' | 'remember'
+  let appMode = 'home';
+
+  // Remember persistent state (notes live in their own storage key)
+  let rememberState = loadRememberState();
+
+  // Remember view state
+  let rememberSearch = '';
+  let rememberSortDir = 'new'; // 'new' | 'old'
+  let rememberDateFilter = 'all'; // 'all' | 'today' | '7d' | '30d' | 'date'
+  let rememberDatePick = '';
+  let rememberCatFilter = 'all';
+
+  // Note form draft state
+  let draftNoteCat = 'cat_notes';
+  let draftNoteTags = [];
+
+  // Pending confirm + version-restore context
+  let pendingConfirmCb = null;
+  let pendingRestoreCtx = null;
+
+  if (rememberState.settings) {
+    rememberSortDir = rememberState.settings.sortDir === 'old' ? 'old' : 'new';
+    rememberDateFilter = ['all', 'today', '7d', '30d', 'date'].includes(rememberState.settings.dateFilter)
+      ? rememberState.settings.dateFilter
+      : 'all';
+  }
 
   function uid(prefix = 'id') {
     return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -270,6 +311,10 @@
     $('dockIconStats').innerHTML = getIconSvg('dockStats');
     $('dockIconFocus').innerHTML = getIconSvg('dockFocus');
 
+    $('goHomeBtnIcon').innerHTML = getIconSvg('homeHouse');
+    $('rememberSearchIcon').innerHTML = getIconSvg('search');
+    $('rememberDateFilterBtnIcon').innerHTML = getIconSvg('calendarFilter');
+
     const dayEl = $('dockCalDay');
     if (dayEl) {
       dayEl.textContent = String(new Date().getDate());
@@ -280,6 +325,26 @@
   // Render Coordinator
   // =========================================================
   function renderAll() {
+    // Top-level mode switching: Home | To-Do | Remember
+    const inTodo = appMode === 'todo';
+    $('viewHome').hidden = appMode !== 'home';
+    $('viewRemember').hidden = appMode !== 'remember';
+    $('goHomeBtn').hidden = appMode === 'home';
+    $('filterDropdownBtn').hidden = !inTodo;
+    $('openMenuBtn').hidden = !inTodo;
+    $('rememberTools').hidden = appMode !== 'remember';
+    $('bottomDock').hidden = !inTodo;
+    $('openCreateTaskBtn').hidden = appMode === 'home' || (inTodo && (activeNavTab === 'stats' || activeNavTab === 'focus'));
+
+    if (appMode === 'home') {
+      renderHomeView();
+      return;
+    }
+    if (appMode === 'remember') {
+      renderRememberView();
+      return;
+    }
+
     // Update top filter pill text
     if (activeNavTab === 'habits') {
       $('filterPillLabel').textContent = 'Habits';
@@ -1220,6 +1285,471 @@
   }
 
   // =========================================================
+  // Remember — Personal Notebook (persistent, versioned)
+  // =========================================================
+  function backupTodoDataOnce() {
+    try {
+      const current = localStorage.getItem(STORAGE_KEY);
+      if (current && !localStorage.getItem(TODO_BACKUP_KEY)) {
+        localStorage.setItem(TODO_BACKUP_KEY, current);
+      }
+      const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+      if (legacy && !localStorage.getItem(`${TODO_BACKUP_KEY}_legacy`)) {
+        localStorage.setItem(`${TODO_BACKUP_KEY}_legacy`, legacy);
+      }
+    } catch (_err) { /* ignore quota errors */ }
+  }
+
+  function loadRememberState() {
+    try {
+      const raw = localStorage.getItem(REMEMBER_KEY);
+      if (!raw) {
+        const fresh = { notes: [], settings: { sortDir: 'new', dateFilter: 'all' } };
+        localStorage.setItem(REMEMBER_KEY, JSON.stringify(fresh));
+        return fresh;
+      }
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.notes)) {
+        return { notes: [], settings: { sortDir: 'new', dateFilter: 'all' } };
+      }
+      if (!parsed.settings) parsed.settings = { sortDir: 'new', dateFilter: 'all' };
+      return parsed;
+    } catch (_err) {
+      return { notes: [], settings: { sortDir: 'new', dateFilter: 'all' } };
+    }
+  }
+
+  function saveRememberState() {
+    try {
+      rememberState.settings = { sortDir: rememberSortDir, dateFilter: rememberDateFilter };
+      localStorage.setItem(REMEMBER_KEY, JSON.stringify(rememberState));
+    } catch (_err) { /* ignore quota errors */ }
+  }
+
+  function getNoteCategory(catId) {
+    return NOTE_CATEGORIES.find((c) => c.id === catId) || NOTE_CATEGORIES[0];
+  }
+
+  function formatTs(ts) {
+    const d = new Date(ts);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${MONTH_NAMES[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()} · ${hh}:${mm}`;
+  }
+
+  function setAppMode(mode) {
+    appMode = mode;
+    closeAllSheets();
+    renderAll();
+  }
+
+  // =========================================================
+  // Home Screen — Two Experiences, One App
+  // =========================================================
+  function renderHomeView() {
+    const container = $('viewHome');
+    const ongoing = state.tasks.filter((t) => !t.completed).length;
+    const noteCount = rememberState.notes.length;
+    container.innerHTML = `
+      <div class="home-hero">
+        <div class="hero-medallion">
+          <div class="medallion-circle">${getIconSvg('clipboard')}</div>
+          <div class="medallion-bridge">✦</div>
+          <div class="medallion-circle is-right">${getIconSvg('notebook')}</div>
+        </div>
+        <div class="home-app-name">Cozy Tasks</div>
+        <div class="home-app-sub">What would you like to open?</div>
+      </div>
+
+      <button type="button" class="home-option-card" data-home-go="todo">
+        <div class="home-option-icon theme-mint">${getIconSvg('clipboard')}</div>
+        <div class="home-option-copy">
+          <strong>To-Do List</strong>
+          <span>Tasks, habits, calendar, stats &amp; focus timer</span>
+        </div>
+        <span class="home-option-count">${ongoing}</span>
+        <span class="home-option-arrow">›</span>
+      </button>
+
+      <button type="button" class="home-option-card is-remember" data-home-go="remember">
+        <div class="home-option-icon theme-rose">${getIconSvg('notebook')}</div>
+        <div class="home-option-copy">
+          <strong>Remember</strong>
+          <span>Personal notebook with dates, tags &amp; history</span>
+        </div>
+        <span class="home-option-count">${noteCount}</span>
+        <span class="home-option-arrow">›</span>
+      </button>
+
+      <div class="home-foot-note">To-Do for things you need to do · Remember for things you never want to forget</div>
+    `;
+  }
+
+  // =========================================================
+  // Remember — Browse, Search, Filter, Sort
+  // =========================================================
+  function getFilteredNotes() {
+    const q = rememberSearch.trim().toLowerCase();
+    const now = Date.now();
+    return rememberState.notes.filter((n) => {
+      if (rememberCatFilter !== 'all' && n.categoryId !== rememberCatFilter) return false;
+      if (rememberDateFilter === 'today' && n.createdDateKey !== toDateKey()) return false;
+      if (rememberDateFilter === '7d' && now - n.createdAt > 7 * 24 * 60 * 60 * 1000) return false;
+      if (rememberDateFilter === '30d' && now - n.createdAt > 30 * 24 * 60 * 60 * 1000) return false;
+      if (rememberDateFilter === 'date' && (!rememberDatePick || n.createdDateKey !== rememberDatePick)) return false;
+      if (!q) return true;
+      const hay = `${n.title} ${n.description} ${(n.tags || []).join(' ')}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
+  function renderRememberView() {
+    const container = $('viewRemember');
+    const notes = getFilteredNotes();
+
+    const dir = rememberSortDir === 'old' ? 1 : -1;
+    const pinned = notes.filter((n) => n.pinned).sort((a, b) => (a.createdAt - b.createdAt) * dir);
+    const rest = notes.filter((n) => !n.pinned).sort((a, b) => (a.createdAt - b.createdAt) * dir);
+
+    const sortLabel = rememberSortDir === 'old' ? 'Oldest first' : 'Newest first';
+    const dateLabels = { all: 'All time', today: 'Today', '7d': 'Last 7 days', '30d': 'Last 30 days', date: 'Pick a date' };
+    let dateLabel = dateLabels[rememberDateFilter];
+    if (rememberDateFilter === 'date' && rememberDatePick) {
+      dateLabel = formatDisplayDateTime(rememberDatePick, '') || rememberDatePick;
+    }
+
+    const stripHtml = NOTE_CATEGORIES.map((cat) => {
+      const count = notes.filter((n) => n.categoryId === cat.id).length;
+      const isActive = rememberCatFilter === cat.id;
+      return `
+        <button type="button" class="cat-bubble-btn theme-${esc(cat.theme)} ${isActive ? 'is-active' : ''}" data-note-action="note-cat-filter" data-cat="${esc(cat.id)}" aria-label="${esc(cat.name)} (${count})" title="${esc(cat.name)}">
+          ${getIconSvg(cat.icon)}
+          <span class="cat-count-badge">${count}</span>
+        </button>
+      `;
+    }).join('');
+
+    let listHtml = '';
+    if (notes.length === 0) {
+      const emptyMsg = rememberSearch.trim()
+        ? 'No notes match your search'
+        : (rememberDateFilter !== 'all' || rememberCatFilter !== 'all')
+          ? 'No notes match this filter'
+          : 'Your personal notebook — save anything you never want to forget';
+      listHtml = `
+        <section class="sticker-card is-blush has-ribbon">
+          <span class="tilted-ribbon">✦ Remember</span>
+          <div class="hero-medallion">
+            <div class="medallion-circle">${getIconSvg('notebook')}</div>
+            <div class="medallion-bridge">✎</div>
+            <div class="medallion-circle is-right">${getIconSvg('heart')}</div>
+          </div>
+          <div class="hero-eyebrow">${esc(emptyMsg)}</div>
+          <div class="hero-big-num">${rememberState.notes.length}</div>
+          <div class="hero-sublabel">notes saved</div>
+          <div class="hero-pill-btn-wrap">
+            <button type="button" class="hero-white-pill" data-note-action="remember-add">+ Write your first note</button>
+          </div>
+        </section>
+      `;
+    } else {
+      if (pinned.length > 0) {
+        listHtml += `<div class="remember-group-label">📌 Pinned</div>` + pinned.map(renderNoteCard).join('');
+      }
+      if (rest.length > 0) {
+        listHtml += `<div class="remember-group-label">${rememberSortDir === 'old' ? '📖 Oldest notes' : '🕘 Newest notes'}</div>` + rest.map(renderNoteCard).join('');
+      }
+    }
+
+    container.innerHTML = `
+      <div class="remember-controls">
+        <button type="button" class="remember-control-pill" data-note-action="remember-sort">
+          ${getIconSvg('sortArrows')}<span>${sortLabel}</span>
+        </button>
+        <button type="button" class="remember-control-pill" data-note-action="remember-datefilter">
+          ${getIconSvg('calendarFilter')}<span>${esc(dateLabel)}</span>
+        </button>
+        <span class="remember-result-count">${notes.length} ${notes.length === 1 ? 'note' : 'notes'}</span>
+      </div>
+      <nav class="category-strip remember-cat-strip" aria-label="Note categories">${stripHtml}</nav>
+      <div class="remember-list">${listHtml}</div>
+    `;
+  }
+
+  function renderNoteCard(note) {
+    const cat = getNoteCategory(note.categoryId);
+    const preview = (note.description || '').slice(0, 160);
+    const tagsHtml = (note.tags || []).length
+      ? `<div class="note-tags">${note.tags.map((t) => `<span class="note-tag-chip">#${esc(t)}</span>`).join('')}</div>`
+      : '';
+    return `
+      <div class="note-row ${note.pinned ? 'is-pinned' : ''}" data-note-id="${esc(note.id)}">
+        <article class="note-card theme-${esc(cat.theme)}" data-note-action="edit-note" data-id="${esc(note.id)}">
+          <div class="note-card-top">
+            <div class="note-title">${esc(note.title)}</div>
+            <button type="button" class="note-pin-btn ${note.pinned ? 'is-pinned' : ''}" data-note-action="pin-note" data-id="${esc(note.id)}" aria-label="Pin note" title="${note.pinned ? 'Unpin note' : 'Pin note'}">${getIconSvg('pinIcon')}</button>
+          </div>
+          ${preview ? `<div class="note-preview">${esc(preview)}${(note.description || '').length > 160 ? '…' : ''}</div>` : ''}
+          ${tagsHtml}
+          <div class="note-meta">
+            <span class="task-cat-chip">${esc(cat.name)}</span>
+            <span>Created ${esc(formatTs(note.createdAt))}</span>
+            ${note.edited
+              ? `<span class="note-edited-badge">Edited ${esc(formatTs(note.lastModifiedAt))}</span>`
+              : `<span class="note-original-badge">Original</span>`}
+          </div>
+        </article>
+      </div>
+    `;
+  }
+
+  // =========================================================
+  // Remember — Note Editor (create / edit, never loses createdAt)
+  // =========================================================
+  function renderNoteCategoryPicker() {
+    $('noteCategoryPicker').innerHTML = NOTE_CATEGORIES.map((cat) => `
+      <button type="button" class="cat-pick-chip ${draftNoteCat === cat.id ? 'is-active' : ''}" data-pick-note-cat="${esc(cat.id)}">
+        <span class="cat-pick-dot theme-${esc(cat.theme)}"></span>
+        <span>${esc(cat.name)}</span>
+      </button>
+    `).join('');
+  }
+
+  function renderNoteTagDrafts() {
+    $('noteTagDraftList').innerHTML = draftNoteTags.map((t, i) => `
+      <div class="subtask-draft-row">
+        <span>#${esc(t)}</span>
+        <button type="button" data-rm-note-tag="${i}" aria-label="Remove tag">✕</button>
+      </div>
+    `).join('');
+  }
+
+  function openCreateNoteSheet() {
+    $('noteSheetTitle').textContent = 'New Note';
+    $('editingNoteId').value = '';
+    $('noteTitleInput').value = '';
+    $('noteDescInput').value = '';
+    $('noteTagDraftInput').value = '';
+    $('deleteNoteInSheetBtn').hidden = true;
+    $('saveNoteBtn').textContent = 'Save Note';
+    $('noteInfoCard').hidden = true;
+    draftNoteCat = rememberCatFilter !== 'all' ? rememberCatFilter : 'cat_notes';
+    draftNoteTags = [];
+    renderNoteCategoryPicker();
+    renderNoteTagDrafts();
+    openSheet('noteSheet');
+    setTimeout(() => $('noteTitleInput').focus(), 200);
+  }
+
+  function openEditNoteSheet(noteId) {
+    const note = rememberState.notes.find((n) => n.id === noteId);
+    if (!note) return;
+    $('noteSheetTitle').textContent = 'Edit Note';
+    $('editingNoteId').value = note.id;
+    $('noteTitleInput').value = note.title;
+    $('noteDescInput').value = note.description || '';
+    $('noteTagDraftInput').value = '';
+    $('deleteNoteInSheetBtn').hidden = false;
+    $('saveNoteBtn').textContent = 'Save Changes';
+    $('noteInfoCard').hidden = false;
+    $('noteCreatedInfo').textContent = formatTs(note.createdAt);
+    $('noteModifiedInfo').textContent = formatTs(note.lastModifiedAt);
+    $('noteStatusInfo').textContent = note.edited ? 'Edited' : 'Original (never edited)';
+    $('noteVersionCountInfo').textContent = `${(note.versions || []).length} saved`;
+    draftNoteCat = note.categoryId || 'cat_notes';
+    draftNoteTags = Array.isArray(note.tags) ? [...note.tags] : [];
+    renderNoteCategoryPicker();
+    renderNoteTagDrafts();
+    openSheet('noteSheet');
+  }
+
+  function snapshotNoteContent(note) {
+    return {
+      title: note.title,
+      description: note.description || '',
+      categoryId: note.categoryId,
+      tags: Array.isArray(note.tags) ? [...note.tags] : []
+    };
+  }
+
+  function pushNoteVersion(note, extra = {}) {
+    if (!Array.isArray(note.versions)) note.versions = [];
+    const nextV = (note.versions[note.versions.length - 1]?.v || 0) + 1;
+    note.versions.push({ v: nextV, savedAt: Date.now(), ...snapshotNoteContent(note), ...extra });
+    while (note.versions.length > MAX_NOTE_VERSIONS) note.versions.shift();
+  }
+
+  function handleSaveNote(e) {
+    e.preventDefault();
+    const title = $('noteTitleInput').value.trim();
+    if (!title) return;
+    const description = $('noteDescInput').value;
+    const editingId = $('editingNoteId').value;
+
+    if (editingId) {
+      const note = rememberState.notes.find((n) => n.id === editingId);
+      if (note) {
+        note.title = title;
+        note.description = description;
+        note.categoryId = draftNoteCat;
+        note.tags = [...draftNoteTags];
+        note.lastModifiedAt = Date.now();
+        note.edited = true;
+        // createdAt / createdDateKey are NEVER touched here.
+        pushNoteVersion(note);
+        showToast('Note saved — previous version kept in history');
+      }
+    } else {
+      const now = Date.now();
+      const note = {
+        id: uid('n'),
+        title,
+        description,
+        categoryId: draftNoteCat,
+        tags: [...draftNoteTags],
+        pinned: false,
+        createdAt: now,
+        createdDateKey: toDateKey(),
+        lastModifiedAt: now,
+        edited: false,
+        versions: []
+      };
+      pushNoteVersion(note);
+      rememberState.notes.push(note);
+      showToast('Note saved');
+    }
+    saveRememberState();
+    closeAllSheets();
+    renderAll();
+  }
+
+  function askConfirm(title, message, okLabel, cb) {
+    $('confirmSheetTitle').textContent = title;
+    $('confirmSheetMessage').textContent = message;
+    $('confirmSheetOkBtn').textContent = okLabel;
+    pendingConfirmCb = cb;
+    openSheet('confirmSheet');
+  }
+
+  function deleteNoteWithConfirm(noteId) {
+    const note = rememberState.notes.find((n) => n.id === noteId);
+    if (!note) return;
+    askConfirm(
+      'Delete note?',
+      `"${note.title}" will be permanently deleted, including its full edit history. This cannot be undone.`,
+      'Delete Note',
+      () => {
+        rememberState.notes = rememberState.notes.filter((n) => n.id !== noteId);
+        saveRememberState();
+        showToast('Note deleted');
+        renderAll();
+      }
+    );
+  }
+
+  function togglePinNote(noteId) {
+    const note = rememberState.notes.find((n) => n.id === noteId);
+    if (!note) return;
+    note.pinned = !note.pinned;
+    saveRememberState();
+    renderRememberView();
+  }
+
+  // =========================================================
+  // Remember — Edit History & Version Restore
+  // =========================================================
+  function openNoteHistory(noteId) {
+    const note = rememberState.notes.find((n) => n.id === noteId);
+    if (!note) return;
+    const versions = [...(note.versions || [])].sort((a, b) => b.v - a.v);
+    const latestV = versions.length ? versions[0].v : 0;
+    $('noteHistoryTitle').textContent = `History · ${note.title}`;
+    $('noteHistoryList').innerHTML = versions.map((v) => {
+      const isCurrent = v.v === latestV;
+      const isOriginal = v.v === 1;
+      const label = isCurrent ? 'Current' : isOriginal ? 'Original' : (v.restoredFrom ? `Restored · v${v.restoredFrom}` : `Version ${v.v}`);
+      return `
+        <button type="button" class="version-row ${isCurrent ? 'is-current' : ''}" data-version-v="${v.v}">
+          <span class="version-badge">${esc(label)}</span>
+          <span class="version-meta">
+            <strong>${esc(formatTs(v.savedAt))}</strong>
+            <span>${esc((v.description || '').slice(0, 60))}${(v.description || '').length > 60 ? '…' : ''}</span>
+          </span>
+          <span class="version-arrow">›</span>
+        </button>
+      `;
+    }).join('');
+    openSheet('noteHistorySheet');
+  }
+
+  function openNoteVersionView(noteId, vNum) {
+    const note = rememberState.notes.find((n) => n.id === noteId);
+    if (!note) return;
+    const v = (note.versions || []).find((x) => x.v === vNum);
+    if (!v) return;
+    pendingRestoreCtx = { noteId, vNum };
+    $('noteVersionTitle').textContent = `Version ${v.v}`;
+    $('noteVersionSavedAt').textContent = formatTs(v.savedAt);
+    $('noteVersionLabel').textContent = v.v === 1 ? 'Original version' : (v.restoredFrom ? `Restored from version ${v.restoredFrom}` : `Version ${v.v}`);
+    $('noteVersionViewTitle').textContent = v.title;
+    $('noteVersionViewBody').textContent = v.description || '(no content)';
+    const latestV = (note.versions[note.versions.length - 1]?.v) || 0;
+    $('restoreVersionBtn').hidden = v.v === latestV;
+    openSheet('noteVersionSheet');
+  }
+
+  function restorePendingVersion() {
+    const ctx = pendingRestoreCtx;
+    if (!ctx) return;
+    const note = rememberState.notes.find((n) => n.id === ctx.noteId);
+    const v = note && (note.versions || []).find((x) => x.v === ctx.vNum);
+    if (!note || !v) return;
+    askConfirm(
+      'Restore this version?',
+      `The note will be set back to version ${v.v} (saved ${formatTs(v.savedAt)}). A new version will be recorded so nothing is lost.`,
+      'Restore Version',
+      () => {
+        note.title = v.title;
+        note.description = v.description || '';
+        note.categoryId = v.categoryId;
+        note.tags = Array.isArray(v.tags) ? [...v.tags] : [];
+        note.lastModifiedAt = Date.now();
+        note.edited = true;
+        // createdAt / createdDateKey remain untouched.
+        pushNoteVersion(note, { restoredFrom: v.v });
+        saveRememberState();
+        closeAllSheets();
+        showToast(`Restored version ${v.v}`);
+        renderAll();
+      }
+    );
+  }
+
+  // =========================================================
+  // Remember — Date Filter Sheet
+  // =========================================================
+  function renderRememberDateSheet() {
+    const opts = [
+      { id: 'all', label: 'All time' },
+      { id: 'today', label: 'Today' },
+      { id: '7d', label: 'Last 7 days' },
+      { id: '30d', label: 'Last 30 days' },
+      { id: 'date', label: 'Specific date' }
+    ];
+    $('rememberDateFilterBody').innerHTML = opts.map((o) => `
+      <button type="button" class="filter-option-row ${rememberDateFilter === o.id ? 'is-active' : ''}" data-remember-date="${o.id}">
+        <span>${o.label}</span>
+        <span>${rememberDateFilter === o.id ? '✓' : ''}</span>
+      </button>
+    `).join('') + `
+      <div class="date-pick-row ${rememberDateFilter === 'date' ? '' : 'is-disabled'}">
+        <input type="date" id="rememberDatePickInput" class="text-input" value="${esc(rememberDatePick)}" />
+        <button type="button" class="soft-pill-btn" id="rememberDatePickApply">Apply</button>
+      </div>
+    `;
+  }
+
+  // =========================================================
   // Bottom Sheets
   // =========================================================
   function openSheet(id) {
@@ -1429,6 +1959,109 @@
       openSheet('menuSheet');
     });
 
+    // Home navigation
+    $('goHomeBtn').addEventListener('click', () => setAppMode('home'));
+
+    // Remember: live search (input lives in the static header, so focus is kept)
+    $('rememberSearchInput').addEventListener('input', (e) => {
+      rememberSearch = e.target.value;
+      renderRememberView();
+    });
+    $('rememberDateFilterBtn').addEventListener('click', () => {
+      renderRememberDateSheet();
+      openSheet('rememberDateSheet');
+    });
+
+    // Remember date filter sheet interactions
+    $('rememberDateFilterBody').addEventListener('click', (e) => {
+      const row = e.target.closest('[data-remember-date]');
+      if (row) {
+        const val = row.dataset.rememberDate;
+        if (val === 'date') {
+          rememberDateFilter = 'date';
+          if (!rememberDatePick) rememberDatePick = toDateKey();
+          saveRememberState();
+          renderRememberDateSheet();
+          return;
+        }
+        rememberDateFilter = val;
+        saveRememberState();
+        closeAllSheets();
+        renderRememberView();
+        return;
+      }
+      if (e.target.closest('#rememberDatePickApply')) {
+        const inp = $('rememberDatePickInput');
+        if (inp && inp.value) {
+          rememberDatePick = inp.value;
+          rememberDateFilter = 'date';
+          saveRememberState();
+          closeAllSheets();
+          renderRememberView();
+        }
+      }
+    });
+
+    // Note form controls
+    $('noteCategoryPicker').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pick-note-cat]');
+      if (!btn) return;
+      draftNoteCat = btn.dataset.pickNoteCat;
+      renderNoteCategoryPicker();
+    });
+
+    $('addNoteTagDraftBtn').addEventListener('click', () => {
+      const val = $('noteTagDraftInput').value.trim().replace(/^#+/, '');
+      if (!val) return;
+      if (!draftNoteTags.includes(val)) draftNoteTags.push(val);
+      $('noteTagDraftInput').value = '';
+      renderNoteTagDrafts();
+    });
+
+    $('noteTagDraftInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        $('addNoteTagDraftBtn').click();
+      }
+    });
+
+    $('noteTagDraftList').addEventListener('click', (e) => {
+      const rm = e.target.closest('[data-rm-note-tag]');
+      if (!rm) return;
+      draftNoteTags.splice(Number(rm.dataset.rmNoteTag), 1);
+      renderNoteTagDrafts();
+    });
+
+    $('noteForm').addEventListener('submit', handleSaveNote);
+
+    $('deleteNoteInSheetBtn').addEventListener('click', () => {
+      const id = $('editingNoteId').value;
+      if (id) deleteNoteWithConfirm(id);
+    });
+
+    $('noteHistoryBtn').addEventListener('click', () => {
+      const id = $('editingNoteId').value;
+      if (id) openNoteHistory(id);
+    });
+
+    // Note history version rows + version restore
+    $('noteHistoryList').addEventListener('click', (e) => {
+      const row = e.target.closest('[data-version-v]');
+      if (!row) return;
+      const historyNoteId = $('editingNoteId').value;
+      if (historyNoteId) openNoteVersionView(historyNoteId, Number(row.dataset.versionV));
+    });
+
+    $('restoreVersionBtn').addEventListener('click', restorePendingVersion);
+
+    // Generic confirm sheet
+    $('confirmSheetOkBtn').addEventListener('click', () => {
+      const cb = pendingConfirmCb;
+      pendingConfirmCb = null;
+      closeAllSheets();
+      if (typeof cb === 'function') cb();
+    });
+
     // Category bubble strip
     $('categoryStrip').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-cat-filter]');
@@ -1440,6 +2073,10 @@
 
     // Floating pencil button
     $('openCreateTaskBtn').addEventListener('click', () => {
+      if (appMode === 'remember') {
+        openCreateNoteSheet();
+        return;
+      }
       if (activeNavTab === 'habits') {
         openCreateHabitSheet();
       } else {
@@ -1465,6 +2102,41 @@
         openCreateHabitSheet();
         return;
       }
+
+      // Home screen: choose an experience
+      const homeGo = e.target.closest('[data-home-go]');
+      if (homeGo) {
+        setAppMode(homeGo.dataset.homeGo === 'remember' ? 'remember' : 'todo');
+        return;
+      }
+
+      // Remember section actions
+      const noteAction = e.target.closest('[data-note-action]');
+      if (noteAction) {
+        const na = noteAction.dataset.noteAction;
+        const nid = noteAction.dataset.id;
+        if (na === 'remember-sort') {
+          rememberSortDir = rememberSortDir === 'new' ? 'old' : 'new';
+          saveRememberState();
+          renderRememberView();
+        } else if (na === 'remember-datefilter') {
+          renderRememberDateSheet();
+          openSheet('rememberDateSheet');
+        } else if (na === 'remember-add') {
+          openCreateNoteSheet();
+        } else if (na === 'note-cat-filter') {
+          const cid = noteAction.dataset.cat;
+          rememberCatFilter = rememberCatFilter === cid ? 'all' : cid;
+          renderRememberView();
+        } else if (na === 'pin-note') {
+          e.stopPropagation();
+          togglePinNote(nid);
+        } else if (na === 'edit-note') {
+          openEditNoteSheet(nid);
+        }
+        return;
+      }
+
       const shortcut = e.target.closest('[data-nav-shortcut]');
       if (shortcut && shortcut.dataset.navShortcut === 'menu') {
         renderMenuSheet();

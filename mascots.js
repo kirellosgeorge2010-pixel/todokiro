@@ -183,6 +183,59 @@
       <svg viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg">
         <circle cx="19" cy="19" r="13" fill="rgba(255,255,255,0.65)" stroke="#B6C4A4" stroke-width="1.8" stroke-dasharray="3.2 2.8"/>
       </svg>
+    `,
+
+    // Remember section: cozy spiral notebook sticker with heart badge
+    notebook: `
+      <svg viewBox="0 0 48 48" class="sticker-svg" xmlns="http://www.w3.org/2000/svg">
+        <rect x="10" y="7" width="28" height="33" rx="5" fill="#FFF3D6" stroke="#2B2724" stroke-width="2.2"/>
+        <path d="M17 7v33" stroke="#2B2724" stroke-width="1.8"/>
+        <rect x="7.5" y="12" width="6" height="4.4" rx="1.8" fill="#F39DAE" stroke="#2B2724" stroke-width="1.6"/>
+        <rect x="7.5" y="21" width="6" height="4.4" rx="1.8" fill="#F39DAE" stroke="#2B2724" stroke-width="1.6"/>
+        <rect x="7.5" y="30" width="6" height="4.4" rx="1.8" fill="#F39DAE" stroke="#2B2724" stroke-width="1.6"/>
+        <path d="M23 25h9M23 29.5h9M23 34h6" stroke="#CBBCA5" stroke-width="2.4" stroke-linecap="round"/>
+        <g transform="translate(31 5)">
+          <circle cx="7" cy="7" r="7" fill="#FFFFFF" stroke="#2B2724" stroke-width="1.8"/>
+          <path d="M7 11.2S2.6 8.2 2.6 5.2C2.6 3.7 3.7 2.6 5.1 2.6c.8 0 1.4.4 1.9 1 .5-.6 1.1-1 1.9-1 1.4 0 2.5 1.1 2.5 2.6 0 3-4.4 6-4.4 6z" fill="#EC6F7A" stroke="#2B2724" stroke-width="1.3" stroke-linejoin="round"/>
+        </g>
+      </svg>
+    `,
+
+    // Remember UI icons
+    homeHouse: `
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3.5 11.5 12 4l8.5 7.5"/>
+        <path d="M6 10.5V20h12v-9.5"/>
+        <path d="M10 20v-5.5h4V20"/>
+      </svg>
+    `,
+    search: `
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+        <circle cx="10.5" cy="10.5" r="6.2"/>
+        <path d="M15.2 15.2 20 20"/>
+      </svg>
+    `,
+    calendarFilter: `
+      <svg viewBox="0 0 24 24" fill="none" stroke="#2B2724" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="5" width="17" height="15.5" rx="3.2"/>
+        <path d="M3.5 9.5h17"/>
+        <path d="M8 3v4M16 3v4"/>
+        <circle cx="12" cy="15" r="2.1" fill="#F2B84B" stroke="none"/>
+      </svg>
+    `,
+    sortArrows: `
+      <svg viewBox="0 0 24 24" fill="none" stroke="#2B2724" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7 4v13"/>
+        <path d="M7 17l-3-3M7 17l3-3"/>
+        <path d="M17 20V7"/>
+        <path d="M17 7l-3 3M17 7l3 3"/>
+      </svg>
+    `,
+    pinIcon: `
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 21s-6.5-5.4-6.5-10.5a6.5 6.5 0 0 1 13 0C18.5 15.6 12 21 12 21z"/>
+        <circle cx="12" cy="10.3" r="2.3" fill="currentColor" stroke="none"/>
+      </svg>
     `
   };
 
