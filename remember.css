@@ -26,3 +26,4 @@
 .rm-diff{white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:10px}
 .rm-diff del,.rm-diff ins{display:block;text-decoration:none;background:var(--danger-bg)}
 .rm-diff ins{background:var(--sage)}
+.vb-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.vb-grid figure{margin:0;position:relative}.vb-grid img{width:100%;aspect-ratio:1;object-fit:cover;border:var(--border);border-radius:14px;display:block}.vb-grid figure button{position:absolute;top:6px;right:6px}.vb-grid p{grid-column:1/-1}
